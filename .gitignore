@@ -1,0 +1,17 @@
+node_modules/
+.pnpm-store/
+dist/
+*.local
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.db
+*.sqlite*
+backups/
+exports/
+workout-log-backup*.json
