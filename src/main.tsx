@@ -3,9 +3,9 @@ import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 
-const blocks = ['LEGS', 'PUSH', 'PULL'] as const
+const blocks = ['LEGS', 'PUSH', 'PULL', 'CORE', 'OTHER'] as const
 type Block = typeof blocks[number]
-const labels = { LEGS: '腿', PUSH: '推', PULL: '拉' }
+const labels: Record<Block, string> = { LEGS: '腿', PUSH: '推', PULL: '拉', CORE: '核心', OTHER: '其他' }
 type Exercise = { id: string; name: string }
 type SetRecord = { id: string; exerciseId: string; name: string; reps: number; weight: number; unit: 'kg' | 'lb'; doneAt: number }
 type Workout = { start: number; block?: Block; sets: SetRecord[] }
@@ -49,7 +49,7 @@ function WorkoutDetails({ workout }: { workout: Workout }) {
   </div>
 }
 
-const calendarBlocks = ['PUSH', 'PULL', 'LEGS'] as const
+const calendarBlocks: Block[] = ['PUSH', 'PULL', 'LEGS', 'CORE', 'OTHER']
 const weekdays = ['一', '二', '三', '四', '五', '六', '日']
 
 function Calendar({ history }: { history: Workout[] }) {
@@ -60,7 +60,7 @@ function Calendar({ history }: { history: Workout[] }) {
   const offset = (firstDay.getDay() + 6) % 7
   const days = new Date(year, month + 1, 0).getDate()
   const byDay = new Map<number, Workout[]>()
-  const totals = { PUSH: 0, PULL: 0, LEGS: 0 }
+  const totals: Record<Block, number> = { PUSH: 0, PULL: 0, LEGS: 0, CORE: 0, OTHER: 0 }
 
   for (const workout of history) {
     const start = new Date(workout.start)
@@ -112,7 +112,7 @@ function Calendar({ history }: { history: Workout[] }) {
 
 function App() {
   const [screen, setScreen] = useState<Screen>('home')
-  const [library, setLibrary] = useState<Record<Block, Exercise[]>>({ LEGS: [], PUSH: [], PULL: [] })
+  const [library, setLibrary] = useState<Record<Block, Exercise[]>>({ LEGS: [], PUSH: [], PULL: [], CORE: [], OTHER: [] })
   const [workout, setWorkout] = useState<Workout | null>(null)
   const [history, setHistory] = useState<Workout[]>([])
   const [detail, setDetail] = useState<Workout | null>(null)

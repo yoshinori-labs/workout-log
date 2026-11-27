@@ -3,7 +3,7 @@
 ```mermaid
 flowchart TD
   Home[首页] -->|开始训练并开始计时| Blocks[选择板块]
-  Blocks -->|LEGS / PUSH / PULL| List[动作列表]
+  Blocks -->|LEGS / PUSH / PULL / CORE / OTHER| List[动作列表]
   List -->|选择动作或编辑训练组| Record[记录训练数据]
   Record -->|保存训练组或返回| List
   List -->|结束有记录的训练| Detail[训练详情]
