@@ -1,0 +1,57 @@
+name: Workout Log Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: '11.25.0'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Verify publication contents
+        run: |
+          test -f dist/index.html
+          test -f dist/manifest.webmanifest
+          test -f dist/icons/workout-180.png
+          test -f dist/icons/workout-192.png
+          test -f dist/icons/workout-512.png
+          unexpected=$(find dist -type f | grep -Ev '^dist/(index\.html|manifest\.webmanifest|icons/workout-(180|192|512)\.png|assets/index-[A-Za-z0-9_-]+\.(js|css))$' || true)
+          if [ -n "$unexpected" ]; then
+            printf 'Unexpected release files:\n%s\n' "$unexpected"
+            exit 1
+          fi
+      - uses: actions/upload-pages-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || vars.PAGES_AUTO_DEPLOY == 'true'
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.PAGES_AUTO_DEPLOY == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: workout-log-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: release
