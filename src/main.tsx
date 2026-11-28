@@ -63,13 +63,14 @@ function WorkoutDetails({ workout }: { workout: Workout }) {
 const calendarBlocks: Block[] = ['PUSH', 'PULL', 'LEGS', 'CORE', 'OTHER']
 const weekdays = ['一', '二', '三', '四', '五', '六', '日']
 
-function Calendar({ history, active, selected, setSelected, reopen, edit }: {
+function Calendar({ history, active, selected, setSelected, reopen, edit, remove }: {
   history: Workout[]
   active: Workout | null
   selected: Date
   setSelected: (date: Date) => void
   reopen: (item: Workout) => void
   edit: (item: Workout) => void
+  remove: (item: Workout) => void
 }) {
   const year = selected.getFullYear()
   const month = selected.getMonth()
@@ -131,11 +132,12 @@ function Calendar({ history, active, selected, setSelected, reopen, edit }: {
           <div className="history-actions">
             {isToday(item.start) && <button className="quiet" disabled={Boolean(active)} onClick={() => reopen(item)}>重新开启训练</button>}
             <button className="quiet" disabled={active?.id === workoutKey(item)} onClick={() => edit(item)}>编辑记录</button>
+            <button className="quiet danger" disabled={active?.id === workoutKey(item)} onClick={() => remove(item)}>删除训练</button>
           </div>
         </div>
         <WorkoutDetails workout={item} />
       </article>)}
-      {active && selectedWorkouts.some(item => isToday(item.start) || active.id === workoutKey(item)) && <p className="muted">请先结束当前训练，再重新开启或编辑该场训练。</p>}
+      {active && selectedWorkouts.some(item => isToday(item.start) || active.id === workoutKey(item)) && <p className="muted">请先结束当前训练，再重新开启其他训练，或编辑、删除这场训练。</p>}
     </section>
   </>
 }
@@ -225,6 +227,15 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     setHistoryKey(workoutKey(item))
     setCalendarDate(new Date(item.start))
     go('list')
+  }
+
+  function removeHistory(item: Workout) {
+    const id = workoutKey(item)
+    if (active?.id === id) return
+    setConfirm({
+      label: '删除 ' + fullDate.format(item.start) + ' ' + time.format(item.start) + ' 的 ' + item.block + ' 训练及其全部训练组？此操作无法撤销。',
+      action: () => void commit({ history: history.filter(saved => workoutKey(saved) !== id) }),
+    })
   }
 
   function saveWorkout(next: Workout, after?: () => void) {
@@ -481,7 +492,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     </>}
 
     {(screen === 'calendar' || screen === 'detail') && <header className="top"><button className="quiet back" onClick={() => go(screen === 'detail' ? 'calendar' : 'home')}>{screen === 'detail' ? '训练日历' : '首页'}</button></header>}
-    {screen === 'calendar' && <Calendar history={history} active={active} selected={calendarDate} setSelected={setCalendarDate} reopen={reopen} edit={editHistory} />}
+    {screen === 'calendar' && <Calendar history={history} active={active} selected={calendarDate} setSelected={setCalendarDate} reopen={reopen} edit={editHistory} remove={removeHistory} />}
     {screen === 'detail' && detail && <>
       <div className="heading-row">
         <h1>{detail.block}</h1>
