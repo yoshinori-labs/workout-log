@@ -4,13 +4,46 @@ export const modes = { weighted: '次数 × 重量', reps: '仅次数', timed: '
 export type Mode = keyof typeof modes
 export type Unit = 'kg' | 'lb'
 export type Exercise = { id: string; name: string; mode?: Mode }
-type SetBase = { id: string; exerciseId: string; name: string; doneAt: number }
+type SetBase = { id: string; exerciseId: string; name: string; doneAt: number; segmentId?: string }
 export type SetValue =
   | { mode?: 'weighted'; reps: number; weight: number; unit: Unit }
   | { mode: 'reps'; reps: number }
   | { mode: 'timed'; seconds: number }
 export type SetRecord = SetBase & SetValue
-export type Workout = { start: number; block?: Block; sets: SetRecord[] }
+type WorkoutSummary = { end: number; elapsedMs: number }
+export type Workout = {
+  id?: string
+  start: number
+  block?: Block
+  sets: SetRecord[]
+  summary?: WorkoutSummary
+  resumed?: { id: string; start: number; previous: WorkoutSummary }
+}
+
+export function workoutKey(workout: Workout) {
+  // Older completed workouts always have at least one recorded set.
+  return workout.id ?? 'legacy:' + workout.sets[0]?.id
+}
+
+export function workoutSummary(workout: Workout): WorkoutSummary {
+  const resumed = workout.resumed
+  if (resumed) {
+    const last = workout.sets.reduce<number | null>((end, set) =>
+      set.segmentId === resumed.id ? Math.max(end ?? resumed.start, set.doneAt) : end, null)
+    return last === null ? resumed.previous : {
+      end: Math.max(resumed.previous.end, last),
+      elapsedMs: resumed.previous.elapsedMs + (last - resumed.start),
+    }
+  }
+  if (workout.summary) return workout.summary
+  const end = workout.sets.reduce((latest, set) => Math.max(latest, set.doneAt), workout.start)
+  return { end, elapsedMs: end - workout.start }
+}
+
+export function runningWorkoutTime(workout: Workout, now: number) {
+  const resumed = workout.resumed
+  return (resumed?.previous.elapsedMs ?? 0) + Math.max(0, now - (resumed?.start ?? workout.start))
+}
 export type ActiveTimer = { exercise: Exercise; elapsedMs: number; runningSince: number | null }
 type Library = Record<Block, Exercise[]>
 export type Data = {

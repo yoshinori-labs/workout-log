@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, saveData } from './data'
+import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, runningWorkoutTime, saveData, workoutKey, workoutSummary } from './data'
 import { appVersion, useAppUpdate } from './app-update'
 import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
@@ -24,8 +24,8 @@ function duration(ms: number) {
   return parts.map(part => String(part).padStart(2, '0')).join(':')
 }
 
-function endOf(workout: Workout) {
-  return workout.sets.reduce((end, set) => Math.max(end, set.doneAt), workout.start)
+function isToday(timestamp: number) {
+  return new Date(timestamp).toDateString() === new Date().toDateString()
 }
 
 function SetLine({ set, index }: { set: SetRecord; index: number }) {
@@ -46,12 +46,12 @@ function TimedTotal({ sets }: { sets: SetRecord[] }) {
 }
 
 function WorkoutDetails({ workout }: { workout: Workout }) {
-  const end = endOf(workout)
+  const { end, elapsedMs } = workoutSummary(workout)
   return <div className="stack">
     <dl className="card details">
       <div><dt>开始时间</dt><dd>{time.format(workout.start)}</dd></div>
       <div><dt>实际结束时间</dt><dd>{end >= new Date(workout.start).setHours(24, 0, 0, 0) ? fullDate.format(end) + ' ' : ''}{time.format(end)}</dd></div>
-      <div><dt>训练时长</dt><dd>{duration(end - workout.start)}</dd></div>
+      <div><dt>训练时长</dt><dd>{duration(elapsedMs)}</dd></div>
     </dl>
     {[...new Set(workout.sets.map(set => set.exerciseId))].map(id => {
       const sets = workout.sets.filter(set => set.exerciseId === id)
@@ -63,7 +63,7 @@ function WorkoutDetails({ workout }: { workout: Workout }) {
 const calendarBlocks: Block[] = ['PUSH', 'PULL', 'LEGS', 'CORE', 'OTHER']
 const weekdays = ['一', '二', '三', '四', '五', '六', '日']
 
-function Calendar({ history }: { history: Workout[] }) {
+function Calendar({ history, training, reopen }: { history: Workout[]; training: boolean; reopen: (item: Workout) => void }) {
   const [selected, setSelected] = useState(() => new Date())
   const year = selected.getFullYear()
   const month = selected.getMonth()
@@ -75,7 +75,7 @@ function Calendar({ history }: { history: Workout[] }) {
 
   for (const workout of history) {
     const start = new Date(workout.start)
-    if (!workout.block || !workout.sets.length || start.getFullYear() !== year || start.getMonth() !== month) continue
+    if (!workout.block || start.getFullYear() !== year || start.getMonth() !== month) continue
     const day = start.getDate()
     const workouts = byDay.get(day) ?? []
     workouts.push(workout)
@@ -83,7 +83,7 @@ function Calendar({ history }: { history: Workout[] }) {
     totals[workout.block]++
   }
 
-  const selectedWorkouts = byDay.get(selected.getDate()) ?? []
+  const selectedWorkouts = [...(byDay.get(selected.getDate()) ?? [])].sort((a, b) => b.start - a.start)
   return <>
     <h1>训练日历</h1>
     <section className="calendar" aria-label="月历">
@@ -101,7 +101,7 @@ function Calendar({ history }: { history: Workout[] }) {
           const workouts = byDay.get(day) ?? []
           return <button className="calendar-day" aria-label={fullDate.format(dayDate) + (workouts.length ? '，' + workouts.map(item => item.block).join('、') : '')} aria-pressed={selected.getDate() === day} key={day} onClick={() => setSelected(dayDate)}>
             <span>{day}</span>
-            {workouts.map(item => <span className={'block-tag ' + item.block} key={item.sets[0].id}>{item.block}</span>)}
+            {workouts.map(item => <span className={'block-tag ' + item.block} key={workoutKey(item)}>{item.block}</span>)}
           </button>
         })}
       </div>
@@ -113,10 +113,12 @@ function Calendar({ history }: { history: Workout[] }) {
     <section className="stack" aria-labelledby="selected-date">
       <h2 id="selected-date" aria-live="polite">{fullDate.format(selected)}</h2>
       {selectedWorkouts.length === 0 && <p className="empty">当天没有训练记录。</p>}
-      {selectedWorkouts.map(item => <article className="stack" key={item.sets[0].id}>
+      {selectedWorkouts.map(item => <article className="stack" key={workoutKey(item)}>
         <h3><span className={'block-tag ' + item.block}>{item.block}</span></h3>
         <WorkoutDetails workout={item} />
+        {isToday(item.start) && <button className="quiet" disabled={training} onClick={() => reopen(item)}>重新开启训练</button>}
       </article>)}
+      {training && isToday(selected.getTime()) && selectedWorkouts.length > 0 && <p className="muted">请先结束当前训练，再重新开启。</p>}
     </section>
   </>
 }
@@ -143,7 +145,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
 
   const block = workout?.block
   const exercises = block ? library[block] : []
-  const previous = exercise && history.find(item => item.sets.some(set => set.exerciseId === exercise.id))
+  const previous = exercise && history.find(item => workout?.id !== workoutKey(item) && item.sets.some(set => set.exerciseId === exercise.id))
   const existingSet = editingSet ? workout?.sets.find(set => set.id === editingSet) : undefined
   const mode = (existingSet ? existingSet.mode : exercise?.mode) ?? 'weighted'
 
@@ -185,23 +187,36 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     const start = Date.now()
     setNow(start)
     void navigator.storage?.persist?.().catch(() => {})
-    void commit({ workout: { start, sets: [] } }, () => go('blocks'))
+    void commit({ workout: { id: makeId(), start, sets: [] } }, () => go('blocks'))
+  }
+
+  function reopen(item: Workout) {
+    if (workout || !item.block || !isToday(item.start)) return
+    const start = Date.now()
+    const resumed = { id: makeId(), start, previous: workoutSummary(item) }
+    setNow(start)
+    void commit({ workout: { ...item, id: workoutKey(item), resumed }, timer: null }, () => go('list'))
   }
 
   function finish() {
     if (!workout) return
-    if (!workout.sets.length) {
+    if (!workout.resumed && !workout.sets.length) {
       cancel()
       return
     }
-    void commit({ history: [workout, ...history], workout: null, timer: null }, () => {
-      setDetail(workout)
+    const { resumed, ...record } = workout
+    const finished = { ...record, id: workout.id ?? makeId(), summary: workoutSummary(workout) }
+    const nextHistory = resumed
+      ? history.map(item => workoutKey(item) === finished.id ? finished : item)
+      : [finished, ...history]
+    void commit({ history: nextHistory, workout: null, timer: null }, () => {
+      setDetail(finished)
       go('detail')
     })
   }
 
   function cancel() {
-    setConfirm({ label: '取消本次训练？已记录的训练组将被丢弃。', action: () => {
+    setConfirm({ label: workout?.resumed ? '取消重新开启？上次保存的训练记录会保留。' : '取消本次训练？已记录的训练组将被丢弃。', action: () => {
       void commit({ workout: null, timer: null }, () => go('home'))
     } })
   }
@@ -258,6 +273,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     const set: SetRecord = {
       ...value, id: existingSet?.id ?? makeId(), exerciseId: exercise.id,
       name: existingSet?.name ?? exercise.name, doneAt: existingSet?.doneAt ?? doneAt,
+      segmentId: existingSet ? existingSet.segmentId : workout.resumed?.id,
     }
     const sets = existingSet ? workout.sets.map(item => item.id === set.id ? set : item) : [...workout.sets, set]
     void commit({ workout: { ...workout, sets }, timer: null }, () => go('list'))
@@ -308,7 +324,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     {screen === 'home' && <>
       <header className="top"><h1>Workout Log</h1></header>
       <div className="home-center">
-        {workout && <p className="timer" aria-label="训练计时">{duration(now - workout.start)}</p>}
+        {workout && <p className="timer" aria-label="训练计时">{duration(runningWorkoutTime(workout, now))}</p>}
         <button className="primary" onClick={workout ? () => timer ? openRecord(timer.exercise) : go(block ? 'list' : 'blocks') : start}>{workout ? '继续训练' : '开始训练'}</button>
         {workout && <button className="quiet danger" onClick={cancel}>取消训练</button>}
       </div>
@@ -326,7 +342,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
 
     {(screen === 'blocks' || screen === 'list' || screen === 'record') && workout && <header className="training-bar">
       {activeTimer ? <span /> : <button className="quiet back" onClick={() => go(screen === 'record' ? 'list' : 'home')}>{screen === 'record' ? '动作列表' : '首页'}</button>}
-      <span className="timer" aria-label="训练计时">{duration(now - workout.start)}</span>
+      <span className="timer" aria-label="训练计时">{duration(runningWorkoutTime(workout, now))}</span>
       {screen === 'list' ? <button className="quiet" onClick={finish}>结束训练</button> : <span />}
     </header>}
 
@@ -396,7 +412,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     </>}
 
     {(screen === 'calendar' || screen === 'detail') && <header className="top"><button className="quiet back" onClick={() => go(screen === 'detail' ? 'calendar' : 'home')}>{screen === 'detail' ? '训练日历' : '首页'}</button></header>}
-    {screen === 'calendar' && <Calendar history={history} />}
+    {screen === 'calendar' && <Calendar history={history} training={Boolean(workout)} reopen={reopen} />}
     {screen === 'detail' && detail && <>
       <h1>{detail.block}</h1>
       <p className="muted">{fullDate.format(detail.start)}</p>
