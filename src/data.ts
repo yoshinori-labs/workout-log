@@ -96,6 +96,14 @@ export function loadData(db: IDBDatabase) {
 
 export class DataConflict extends Error {}
 
+export function hasSavedWorkout(db: IDBDatabase): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(storeName).objectStore(storeName).get(snapshotKey)
+    request.onsuccess = () => resolve(Boolean(request.result?.workout))
+    request.onerror = () => reject(request.error)
+  })
+}
+
 export function saveData(db: IDBDatabase, data: Data) {
   return update(db, current => {
     if (data.revision !== current.revision) throw new DataConflict()

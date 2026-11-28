@@ -31,11 +31,13 @@ jobs:
       - name: Verify publication contents
         run: |
           test -f dist/index.html
+          test -f dist/sw.js
+          compgen -G 'dist/shell-*.html' > /dev/null
           test -f dist/manifest.webmanifest
           test -f dist/icons/workout-180.png
           test -f dist/icons/workout-192.png
           test -f dist/icons/workout-512.png
-          unexpected=$(find dist -type f | grep -Ev '^dist/(index\.html|manifest\.webmanifest|icons/workout-(180|192|512)\.png|assets/index-[A-Za-z0-9_-]+\.(js|css))$' || true)
+          unexpected=$(find dist -type f | grep -Ev '^dist/(index\.html|sw\.js|shell-[a-f0-9]{20}\.html|manifest\.webmanifest|icons/workout-(180|192|512)\.png|assets/index-[A-Za-z0-9_-]+\.(js|css))$' || true)
           if [ -n "$unexpected" ]; then
             printf 'Unexpected release files:\n%s\n' "$unexpected"
             exit 1

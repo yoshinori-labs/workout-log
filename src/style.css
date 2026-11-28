@@ -47,6 +47,7 @@ h2, h3 { font-size: 17px; overflow-wrap: anywhere; }
 .training-bar > :last-child { justify-self: end; }
 .timer { font-size: 23px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home .timer { font-size: 36px; }
+.update-controls { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; }
 .dock {
   position: sticky;
   bottom: 0;

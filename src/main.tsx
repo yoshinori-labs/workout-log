@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { blocks, DataConflict, elapsedTimer, loadData, modes, openDatabase, saveData } from './data'
+import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, saveData } from './data'
+import { appVersion, useAppUpdate } from './app-update'
 import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
 
@@ -127,6 +128,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   const saving = useRef(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const update = useAppUpdate(async () => !saving.current && !await hasSavedWorkout(database))
   const [detail, setDetail] = useState<Workout | null>(null)
   const [now, setNow] = useState(Date.now)
   const [exercise, setExercise] = useState<Exercise | null>(null)
@@ -301,7 +303,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     (mode !== 'weighted' || Boolean(weight.trim()) && Number.isFinite(load) && load >= 0)
   const activeTimer = screen === 'record' && !editingSet ? timer : null
 
-  return <main className={screen === 'home' ? 'shell home' : 'shell'} aria-busy={pending} inert={pending}>
+  return <main className={screen === 'home' ? 'shell home' : 'shell'} aria-busy={pending || update.busy} inert={pending || update.busy}>
     {error && !nameEditor && <p className="storage-error" role="alert">{error}</p>}
     {screen === 'home' && <>
       <header className="top"><h1>Workout Log</h1></header>
@@ -310,7 +312,16 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
         <button className="primary" onClick={workout ? () => timer ? openRecord(timer.exercise) : go(block ? 'list' : 'blocks') : start}>{workout ? '继续训练' : '开始训练'}</button>
         {workout && <button className="quiet danger" onClick={cancel}>取消训练</button>}
       </div>
-      <footer className="dock"><button className="quiet" onClick={() => go('calendar')}>训练日历</button></footer>
+      <footer className="dock">
+        <button className="quiet" onClick={() => go('calendar')}>训练日历</button>
+        <div className="update-controls">
+          <span className="muted">版本 {appVersion}</span>
+          {update.supported && <button className="quiet" onClick={() => void update.check(true)}>检查更新</button>}
+        </div>
+        {update.available && <p role="status">新版本 {update.available} 可用。{workout ? '结束训练后可更新。' : ''}</p>}
+        {update.available && <button className="quiet" disabled={Boolean(workout)} onClick={() => void update.apply()}>立即更新</button>}
+        {update.message && <p role="status">{update.message}</p>}
+      </footer>
     </>}
 
     {(screen === 'blocks' || screen === 'list' || screen === 'record') && workout && <header className="training-bar">
