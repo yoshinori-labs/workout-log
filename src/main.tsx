@@ -24,10 +24,6 @@ function duration(ms: number) {
   return parts.map(part => String(part).padStart(2, '0')).join(':')
 }
 
-function isToday(timestamp: number) {
-  return new Date(timestamp).toDateString() === new Date().toDateString()
-}
-
 function SetLine({ set, index }: { set: SetRecord; index: number }) {
   let value: string
   if (set.mode === 'timed') value = formatSeconds(set.seconds)
@@ -114,11 +110,13 @@ function Calendar({ history, training, reopen }: { history: Workout[]; training:
       <h2 id="selected-date" aria-live="polite">{fullDate.format(selected)}</h2>
       {selectedWorkouts.length === 0 && <p className="empty">当天没有训练记录。</p>}
       {selectedWorkouts.map(item => <article className="stack" key={workoutKey(item)}>
-        <h3><span className={'block-tag ' + item.block}>{item.block}</span></h3>
+        <div className="heading-row">
+          <h3><span className={'block-tag ' + item.block}>{item.block}</span></h3>
+          <button className="quiet" disabled={training} onClick={() => reopen(item)}>重新开启训练</button>
+        </div>
         <WorkoutDetails workout={item} />
-        {isToday(item.start) && <button className="quiet" disabled={training} onClick={() => reopen(item)}>重新开启训练</button>}
       </article>)}
-      {training && isToday(selected.getTime()) && selectedWorkouts.length > 0 && <p className="muted">请先结束当前训练，再重新开启。</p>}
+      {training && selectedWorkouts.length > 0 && <p className="muted">请先结束当前训练，再重新开启。</p>}
     </section>
   </>
 }
@@ -191,7 +189,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   }
 
   function reopen(item: Workout) {
-    if (workout || !item.block || !isToday(item.start)) return
+    if (workout || !item.block) return
     const start = Date.now()
     const resumed = { id: makeId(), start, previous: workoutSummary(item) }
     setNow(start)
@@ -414,7 +412,10 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     {(screen === 'calendar' || screen === 'detail') && <header className="top"><button className="quiet back" onClick={() => go(screen === 'detail' ? 'calendar' : 'home')}>{screen === 'detail' ? '训练日历' : '首页'}</button></header>}
     {screen === 'calendar' && <Calendar history={history} training={Boolean(workout)} reopen={reopen} />}
     {screen === 'detail' && detail && <>
-      <h1>{detail.block}</h1>
+      <div className="heading-row">
+        <h1>{detail.block}</h1>
+        <button className="quiet" onClick={() => reopen(detail)}>重新开启训练</button>
+      </div>
       <p className="muted">{fullDate.format(detail.start)}</p>
       <WorkoutDetails workout={detail} />
     </>}
