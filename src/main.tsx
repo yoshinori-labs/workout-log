@@ -1,14 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import { blocks, DataConflict, elapsedTimer, loadData, modes, openDatabase, saveData } from './data'
+import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
 
-const blocks = ['LEGS', 'PUSH', 'PULL', 'CORE', 'OTHER'] as const
-type Block = typeof blocks[number]
 const labels: Record<Block, string> = { LEGS: '腿', PUSH: '推', PULL: '拉', CORE: '核心', OTHER: '其他' }
-type Exercise = { id: string; name: string }
-type SetRecord = { id: string; exerciseId: string; name: string; reps: number; weight: number; unit: 'kg' | 'lb'; doneAt: number }
-type Workout = { start: number; block?: Block; sets: SetRecord[] }
 type Screen = 'home' | 'blocks' | 'list' | 'record' | 'calendar' | 'detail'
 
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
@@ -31,7 +28,20 @@ function endOf(workout: Workout) {
 }
 
 function SetLine({ set, index }: { set: SetRecord; index: number }) {
-  return <><span className="muted">第{index + 1}组</span><strong>{set.reps} × {set.weight} {set.unit}</strong></>
+  let value: string
+  if (set.mode === 'timed') value = formatSeconds(set.seconds)
+  else if (set.mode === 'reps') value = set.reps + '次'
+  else value = set.reps + ' × ' + set.weight + ' ' + set.unit
+  return <><span className="muted">第{index + 1}组</span><strong>{value}</strong></>
+}
+
+function formatSeconds(seconds: number) {
+  return Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒'
+}
+
+function TimedTotal({ sets }: { sets: SetRecord[] }) {
+  const seconds = sets.reduce((sum, set) => set.mode === 'timed' ? sum + set.seconds : sum, 0)
+  return seconds > 0 ? <p className="timed-total">累计时长 <strong>{formatSeconds(seconds)}</strong></p> : null
 }
 
 function WorkoutDetails({ workout }: { workout: Workout }) {
@@ -44,7 +54,7 @@ function WorkoutDetails({ workout }: { workout: Workout }) {
     </dl>
     {[...new Set(workout.sets.map(set => set.exerciseId))].map(id => {
       const sets = workout.sets.filter(set => set.exerciseId === id)
-      return <section className="card" key={id}><h3>{sets[0].name}</h3>{sets.map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}</section>
+      return <section className="card" key={id}><h3>{sets[0].name}</h3>{sets.map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}<TimedTotal sets={sets} /></section>
     })}
   </div>
 }
@@ -110,25 +120,46 @@ function Calendar({ history }: { history: Workout[] }) {
   </>
 }
 
-function App() {
+function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   const [screen, setScreen] = useState<Screen>('home')
-  const [library, setLibrary] = useState<Record<Block, Exercise[]>>({ LEGS: [], PUSH: [], PULL: [], CORE: [], OTHER: [] })
-  const [workout, setWorkout] = useState<Workout | null>(null)
-  const [history, setHistory] = useState<Workout[]>([])
+  const [data, setData] = useState(initial)
+  const { library, workout, history, timer } = data
+  const saving = useRef(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
   const [detail, setDetail] = useState<Workout | null>(null)
   const [now, setNow] = useState(Date.now)
   const [exercise, setExercise] = useState<Exercise | null>(null)
   const [editingSet, setEditingSet] = useState<string | null>(null)
   const [reps, setReps] = useState('')
   const [weight, setWeight] = useState('')
-  const [unit, setUnit] = useState<'kg' | 'lb'>('kg')
-  const [nameEditor, setNameEditor] = useState<{ id?: string; name: string } | null>(null)
+  const [unit, setUnit] = useState<Unit>('kg')
+  const [secondsInput, setSecondsInput] = useState('')
+  const [nameEditor, setNameEditor] = useState<{ id?: string; name: string; mode: Mode } | null>(null)
   const [manage, setManage] = useState(false)
   const [confirm, setConfirm] = useState<{ label: string; action: () => void } | null>(null)
 
   const block = workout?.block
   const exercises = block ? library[block] : []
   const previous = exercise && history.find(item => item.sets.some(set => set.exerciseId === exercise.id))
+  const existingSet = editingSet ? workout?.sets.find(set => set.id === editingSet) : undefined
+  const mode = (existingSet ? existingSet.mode : exercise?.mode) ?? 'weighted'
+
+  async function commit(patch: Partial<Data>, after?: () => void) {
+    if (saving.current) return
+    saving.current = true
+    setPending(true)
+    setError('')
+    try {
+      setData(await saveData(database, { ...data, ...patch }))
+      after?.()
+    } catch (failure) {
+      setError(failure instanceof DataConflict ? '另一个窗口已保存数据。请关闭其他窗口后重新打开本页。' : '保存失败。请重试。')
+    } finally {
+      saving.current = false
+      setPending(false)
+    }
+  }
 
   useEffect(() => {
     if (!workout) return
@@ -151,8 +182,8 @@ function App() {
   function start() {
     const start = Date.now()
     setNow(start)
-    setWorkout({ start, sets: [] })
-    go('blocks')
+    void navigator.storage?.persist?.().catch(() => {})
+    void commit({ workout: { start, sets: [] } }, () => go('blocks'))
   }
 
   function finish() {
@@ -161,16 +192,15 @@ function App() {
       cancel()
       return
     }
-    setHistory([workout, ...history])
-    setDetail(workout)
-    setWorkout(null)
-    go('detail')
+    void commit({ history: [workout, ...history], workout: null, timer: null }, () => {
+      setDetail(workout)
+      go('detail')
+    })
   }
 
   function cancel() {
     setConfirm({ label: '取消本次训练？已记录的训练组将被丢弃。', action: () => {
-      setWorkout(null)
-      go('home')
+      void commit({ workout: null, timer: null }, () => go('home'))
     } })
   }
 
@@ -178,14 +208,15 @@ function App() {
     event.preventDefault()
     const name = nameEditor?.name.trim()
     if (!block || !name || !nameEditor) return
-    const id = nameEditor.id
+    const { id, mode } = nameEditor
     if (id) {
-      setLibrary({ ...library, [block]: exercises.map(item => item.id === id ? { ...item, name } : item) })
-      if (workout) setWorkout({ ...workout, sets: workout.sets.map(set => set.exerciseId === id ? { ...set, name } : set) })
+      void commit({
+        library: { ...library, [block]: exercises.map(item => item.id === id ? { ...item, name, mode } : item) },
+        workout: workout && { ...workout, sets: workout.sets.map(set => set.exerciseId === id ? { ...set, name } : set) },
+      }, () => setNameEditor(null))
     } else {
-      setLibrary({ ...library, [block]: [...exercises, { id: makeId(), name }] })
+      void commit({ library: { ...library, [block]: [...exercises, { id: makeId(), name, mode }] } }, () => setNameEditor(null))
     }
-    setNameEditor(null)
   }
 
   function move(index: number, offset: number) {
@@ -195,59 +226,95 @@ function App() {
     if (target < 0 || target >= reordered.length) return
     const [item] = reordered.splice(index, 1)
     reordered.splice(target, 0, item)
-    setLibrary({ ...library, [block]: reordered })
+    void commit({ library: { ...library, [block]: reordered } })
   }
 
   function record(item: Exercise, set?: SetRecord) {
+    if (!set && item.mode === 'timed') {
+      const startedAt = Date.now()
+      void commit({ timer: { exercise: item, elapsedMs: 0, runningSince: startedAt } }, () => {
+        setNow(startedAt)
+        openRecord(item)
+      })
+      return
+    }
+    openRecord(item, set)
+  }
+
+  function openRecord(item: Exercise, set?: SetRecord) {
     setExercise(item)
     setEditingSet(set?.id ?? null)
-    setReps(set ? String(set.reps) : '')
-    setWeight(set ? String(set.weight) : '')
-    setUnit(set?.unit ?? 'kg')
+    setReps(set && 'reps' in set ? String(set.reps) : '')
+    setWeight(set && 'weight' in set ? String(set.weight) : '')
+    setUnit(set && 'unit' in set ? set.unit : 'kg')
+    setSecondsInput(set?.mode === 'timed' ? String(set.seconds) : '')
     go('record')
   }
 
-  function saveSet(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!exercise || !workout || !reps.trim() || !weight.trim()) return
-    const count = Number(reps)
-    const load = Number(weight.replace(',', '.'))
-    if (!Number.isSafeInteger(count) || count < 1 || !Number.isFinite(load) || load < 0) return
-    const existing = workout.sets.find(set => set.id === editingSet)
-    const set = {
-      id: existing?.id ?? makeId(), exerciseId: exercise.id, name: exercise.name,
-      reps: count, weight: load, unit, doneAt: existing?.doneAt ?? Date.now(),
+  function saveSet(value: SetValue, doneAt = Date.now()) {
+    if (!exercise || !workout) return
+    const set: SetRecord = {
+      ...value, id: existingSet?.id ?? makeId(), exerciseId: exercise.id,
+      name: existingSet?.name ?? exercise.name, doneAt: existingSet?.doneAt ?? doneAt,
     }
-    setWorkout({ ...workout, sets: existing ? workout.sets.map(item => item.id === set.id ? set : item) : [...workout.sets, set] })
-    go('list')
+    const sets = existingSet ? workout.sets.map(item => item.id === set.id ? set : item) : [...workout.sets, set]
+    void commit({ workout: { ...workout, sets }, timer: null }, () => go('list'))
+  }
+
+  function submitSet(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canSaveSet) return
+    if (mode === 'timed') saveSet({ mode, seconds: Number(secondsInput) })
+    else if (mode === 'reps') saveSet({ mode, reps: count })
+    else saveSet({ mode, reps: count, weight: load, unit })
+  }
+
+  function toggleTimer() {
+    if (!timer) return
+    const changedAt = Date.now()
+    setNow(changedAt)
+    void commit({ timer: timer.runningSince === null
+      ? { ...timer, runningSince: changedAt }
+      : { ...timer, runningSince: null, elapsedMs: elapsedTimer(timer, changedAt) } })
+  }
+
+  function finishTimer() {
+    if (!timer) return
+    const doneAt = Date.now()
+    const seconds = Math.floor(elapsedTimer(timer, doneAt) / 1000)
+    if (seconds > 0) saveSet({ mode: 'timed', seconds }, doneAt)
   }
 
   function removeSet(id: string) {
     if (!workout) return
     setConfirm({ label: '删除这组记录？', action: () => {
-      setWorkout({ ...workout, sets: workout.sets.filter(set => set.id !== id) })
+      void commit({ workout: { ...workout, sets: workout.sets.filter(set => set.id !== id) } })
     } })
   }
 
-  const workoutItems = [...new Map(workout?.sets.map(set => [set.exerciseId, { id: set.exerciseId, name: set.name }])).values()]
+  const workoutItems = [...new Map(workout?.sets.map(set => [set.exerciseId, { id: set.exerciseId, name: set.name, mode: set.mode }])).values()]
   const listed = [...exercises, ...workoutItems.filter(item => !exercises.some(saved => saved.id === item.id))]
   const count = Number(reps)
   const load = Number(weight.replace(',', '.'))
-  const canSaveSet = reps.trim() && weight.trim() && Number.isSafeInteger(count) && count > 0 && Number.isFinite(load) && load >= 0
+  const positiveInteger = (value: string) => /^[0-9]+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0
+  const canSaveSet = mode === 'timed' ? positiveInteger(secondsInput) : positiveInteger(reps) &&
+    (mode !== 'weighted' || Boolean(weight.trim()) && Number.isFinite(load) && load >= 0)
+  const activeTimer = screen === 'record' && !editingSet ? timer : null
 
-  return <main className={screen === 'home' ? 'shell home' : 'shell'}>
+  return <main className={screen === 'home' ? 'shell home' : 'shell'} aria-busy={pending} inert={pending}>
+    {error && !nameEditor && <p className="storage-error" role="alert">{error}</p>}
     {screen === 'home' && <>
       <header className="top"><h1>Workout Log</h1></header>
       <div className="home-center">
         {workout && <p className="timer" aria-label="训练计时">{duration(now - workout.start)}</p>}
-        <button className="primary" onClick={workout ? () => go(block ? 'list' : 'blocks') : start}>{workout ? '继续训练' : '开始训练'}</button>
+        <button className="primary" onClick={workout ? () => timer ? openRecord(timer.exercise) : go(block ? 'list' : 'blocks') : start}>{workout ? '继续训练' : '开始训练'}</button>
         {workout && <button className="quiet danger" onClick={cancel}>取消训练</button>}
       </div>
       <footer className="dock"><button className="quiet" onClick={() => go('calendar')}>训练日历</button></footer>
     </>}
 
     {(screen === 'blocks' || screen === 'list' || screen === 'record') && workout && <header className="training-bar">
-      <button className="quiet back" onClick={() => go(screen === 'record' ? 'list' : 'home')}>{screen === 'record' ? '动作列表' : '首页'}</button>
+      {activeTimer ? <span /> : <button className="quiet back" onClick={() => go(screen === 'record' ? 'list' : 'home')}>{screen === 'record' ? '动作列表' : '首页'}</button>}
       <span className="timer" aria-label="训练计时">{duration(now - workout.start)}</span>
       {screen === 'list' ? <button className="quiet" onClick={finish}>结束训练</button> : <span />}
     </header>}
@@ -255,8 +322,7 @@ function App() {
     {screen === 'blocks' && workout && <>
       <h1>选择训练板块</h1>
       <div className="stack">{blocks.map(item => <button className="card block" key={item} onClick={() => {
-        setWorkout({ ...workout, block: item })
-        go('list')
+        void commit({ workout: { ...workout, block: item } }, () => go('list'))
       }}><strong>{item}</strong><span>{labels[item]} <span aria-hidden="true">›</span></span></button>)}</div>
     </>}
 
@@ -267,24 +333,26 @@ function App() {
       {listed.length === 0 && <p className="empty">还没有动作。添加一个动作开始记录。</p>}
       <div className="stack">{listed.map(item => {
         const index = exercises.findIndex(saved => saved.id === item.id)
+        const sets = workout.sets.filter(set => set.exerciseId === item.id)
         return <section className="card" key={item.id}>
-          <button className="exercise" onClick={() => record(item)}><strong>{item.name}</strong><span>记录一组 <span aria-hidden="true">›</span></span></button>
+          <button className="exercise" onClick={() => record(item)}><strong>{item.name}</strong><span>{item.mode === 'timed' ? '开始计时' : '记录一组'} <span aria-hidden="true">›</span></span></button>
           {manage && index >= 0 && <div className="controls">
-            <button className="quiet" onClick={() => setNameEditor(item)}>改名</button>
+            <button className="quiet" onClick={() => { setError(''); setNameEditor({ ...item, mode: item.mode ?? 'weighted' }) }}>编辑</button>
             <button className="quiet" disabled={index === 0} onClick={() => move(index, -1)}>上移</button>
             <button className="quiet" disabled={index === exercises.length - 1} onClick={() => move(index, 1)}>下移</button>
             <button className="quiet danger" onClick={() => setConfirm({ label: '从动作库删除“' + item.name + '”？', action: () => {
-              setLibrary({ ...library, [block]: exercises.filter(saved => saved.id !== item.id) })
+              void commit({ library: { ...library, [block]: exercises.filter(saved => saved.id !== item.id) } })
             } })}>删除</button>
           </div>}
-          {workout.sets.filter(set => set.exerciseId === item.id).map((set, setIndex) => <div className="set-row" key={set.id}>
+          {sets.map((set, setIndex) => <div className="set-row" key={set.id}>
             <SetLine set={set} index={setIndex} />
             <button className="quiet" aria-label={item.name + ' 第' + (setIndex + 1) + '组 编辑'} onClick={() => record(item, set)}>编辑</button>
             <button className="quiet danger" aria-label={item.name + ' 第' + (setIndex + 1) + '组 删除'} onClick={() => removeSet(set.id)}>删除</button>
           </div>)}
+          <TimedTotal sets={sets} />
         </section>
       })}</div>
-      <footer className="dock"><button className="primary" onClick={() => setNameEditor({ name: '' })}>＋ 添加动作</button></footer>
+      <footer className="dock"><button className="primary" onClick={() => { setError(''); setNameEditor({ name: '', mode: 'weighted' }) }}>＋ 添加动作</button></footer>
     </>}
 
     {screen === 'record' && exercise && <>
@@ -293,14 +361,27 @@ function App() {
         <h2>{previous ? '上次训练 · ' + date.format(previous.start) : '暂无历史记录'}</h2>
         {previous && previous.sets.filter(set => set.exerciseId === exercise.id).map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}
       </section>
-      <form className="form-layout" onSubmit={saveSet}>
+      {activeTimer ? <>
+        <div className="card timer-panel">
+          <p className="muted">动作计时</p>
+          <p className="timer" aria-label="动作计时">{duration(elapsedTimer(activeTimer, now))}</p>
+          <button className="quiet" onClick={toggleTimer}>{activeTimer.runningSince === null ? '继续' : '暂停'}</button>
+        </div>
+        <footer className="dock">
+          <button className="primary" disabled={elapsedTimer(activeTimer, now) < 1000} onClick={finishTimer}>完成并记录</button>
+          <button className="quiet danger" onClick={() => void commit({ timer: null }, () => go('list'))}>取消计时</button>
+        </footer>
+      </> : <form className="form-layout" onSubmit={submitSet}>
         <div className="card inputs">
-          <label>次数<input required inputMode="numeric" pattern="[0-9]+" placeholder="0" value={reps} onChange={event => setReps(event.target.value)} /></label>
-          <label>重量<input required inputMode="decimal" placeholder="0" value={weight} onChange={event => setWeight(event.target.value)} /></label>
-          <fieldset><legend>重量单位</legend><div className="segment">{(['kg', 'lb'] as const).map(option => <button type="button" aria-pressed={unit === option} key={option} onClick={() => setUnit(option)}>{option}</button>)}</div></fieldset>
+          {mode === 'timed' ? <label>时长（秒）<input required inputMode="numeric" pattern="[0-9]+" value={secondsInput} onChange={event => setSecondsInput(event.target.value)} /></label> :
+            <label>次数<input required inputMode="numeric" pattern="[0-9]+" placeholder="0" value={reps} onChange={event => setReps(event.target.value)} /></label>}
+          {mode === 'weighted' && <>
+            <label>重量<input required inputMode="decimal" placeholder="0" value={weight} onChange={event => setWeight(event.target.value)} /></label>
+            <fieldset><legend>重量单位</legend><div className="segment">{(['kg', 'lb'] as const).map(option => <button type="button" aria-pressed={unit === option} key={option} onClick={() => setUnit(option)}>{option}</button>)}</div></fieldset>
+          </>}
         </div>
         <footer className="dock"><button className="primary" disabled={!canSaveSet}>{editingSet ? '保存修改' : '确认记录'}</button></footer>
-      </form>
+      </form>}
     </>}
 
     {(screen === 'calendar' || screen === 'detail') && <header className="top"><button className="quiet back" onClick={() => go(screen === 'detail' ? 'calendar' : 'home')}>{screen === 'detail' ? '训练日历' : '首页'}</button></header>}
@@ -311,10 +392,14 @@ function App() {
       <WorkoutDetails workout={detail} />
     </>}
 
-    {(nameEditor || confirm) && <Dialog title={confirm?.label ?? (nameEditor?.id ? '编辑动作名称' : '添加动作')} close={() => { setConfirm(null); setNameEditor(null) }}>
+    {(nameEditor || confirm) && <Dialog title={confirm?.label ?? (nameEditor?.id ? '编辑动作' : '添加动作')} close={() => { setConfirm(null); setNameEditor(null) }}>
       {confirm ? <button className="primary destructive" onClick={() => { confirm.action(); setConfirm(null) }}>确认</button> :
         nameEditor && <form className="stack" onSubmit={saveName}>
           <label className="name-field">动作名称<input autoFocus required placeholder="例如：杠铃卧推" value={nameEditor.name} onChange={event => setNameEditor({ ...nameEditor, name: event.target.value })} /></label>
+          <label>记录方式<select value={nameEditor.mode} onChange={event => setNameEditor({ ...nameEditor, mode: event.target.value as Mode })}>
+            {Object.entries(modes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
+          {error && <p className="storage-error" role="alert">{error}</p>}
           <button className="primary" disabled={!nameEditor.name.trim()}>保存动作</button>
         </form>}
     </Dialog>}
@@ -329,4 +414,15 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
   </dialog>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+root.render(<main className="shell"><p role="status">正在读取训练记录…</p></main>)
+void openDatabase().then(async database => {
+  try {
+    root.render(<App database={database} initial={await loadData(database)} />)
+  } catch (error) {
+    database.close()
+    throw error
+  }
+}).catch(() => {
+  root.render(<main className="shell"><p role="alert">无法读取训练数据。请关闭其他 Workout Log 窗口后重试。</p><button className="primary" onClick={() => location.reload()}>重试</button></main>)
+})

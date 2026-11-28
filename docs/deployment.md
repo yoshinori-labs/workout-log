@@ -11,4 +11,4 @@
 ## 长期使用
 
 - 保持 GitHub Pages 源、`/workout-log/` 路径及 manifest 的有效应用标识固定。`id`、`start_url` 和 `scope` 以 manifest 所在的项目目录为基准。
-- 这个测试构建使用内存状态。正式记录真实训练前，须按 [发布要求](requirements.md#正式部署前的发布验收) 完成 IndexedDB、迁移、安全更新、离线和备份恢复测试。后续更新保留用户数据库。
+- 当前测试构建使用 IndexedDB。正式记录真实训练前，须按 [发布要求](requirements.md#正式部署前的发布验收) 完成跨版本、安全更新、离线和备份恢复测试。后续更新保留用户数据库。
