@@ -118,6 +118,8 @@ legend { padding: 0; margin-bottom: 6px; }
 .calendar-day[aria-pressed="true"] { background: #eaf3ff; box-shadow: inset 0 0 0 1px var(--blue); }
 .block-tag { display: inline-block; font-weight: 700; border-radius: 5px; padding: 2px 5px; font-size: 12px; }
 .calendar-day .block-tag { padding-inline: 2px; font-size: 10px; }
+.history-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.day-totals { font-size: 14px; font-variant-numeric: tabular-nums; }
 .block-tag.PUSH { color: #005bbd; background: #e0efff; }
 .block-tag.PULL { color: #14683d; background: #dff5e7; }
 .block-tag.LEGS { color: #984500; background: #ffead5; }

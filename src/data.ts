@@ -16,6 +16,7 @@ export type Workout = {
   start: number
   block?: Block
   sets: SetRecord[]
+  exercises?: Exercise[]
   summary?: WorkoutSummary
   resumed?: { id: string; start: number; previous: WorkoutSummary }
 }
@@ -23,6 +24,16 @@ export type Workout = {
 export function workoutKey(workout: Workout) {
   // Older completed workouts always have at least one recorded set.
   return workout.id ?? 'legacy:' + workout.sets[0]?.id
+}
+
+export function recordedExercises(workout: Workout) {
+  const fromSets = new Map<string, Exercise>()
+  for (const set of workout.sets) {
+    fromSets.set(set.exerciseId, { id: set.exerciseId, name: set.name, mode: set.mode })
+  }
+  const exercises = workout.exercises ?? []
+  for (const exercise of exercises) fromSets.delete(exercise.id)
+  return [...exercises, ...fromSets.values()]
 }
 
 export function workoutSummary(workout: Workout): WorkoutSummary {

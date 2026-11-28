@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, runningWorkoutTime, saveData, workoutKey, workoutSummary } from './data'
+import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, recordedExercises, runningWorkoutTime, saveData, workoutKey, workoutSummary } from './data'
 import { appVersion, useAppUpdate } from './app-update'
 import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
@@ -22,6 +22,10 @@ function duration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
   return parts.map(part => String(part).padStart(2, '0')).join(':')
+}
+
+function isToday(start: number) {
+  return new Date(start).toDateString() === new Date().toDateString()
 }
 
 function SetLine({ set, index }: { set: SetRecord; index: number }) {
@@ -49,9 +53,9 @@ function WorkoutDetails({ workout }: { workout: Workout }) {
       <div><dt>实际结束时间</dt><dd>{end >= new Date(workout.start).setHours(24, 0, 0, 0) ? fullDate.format(end) + ' ' : ''}{time.format(end)}</dd></div>
       <div><dt>训练时长</dt><dd>{duration(elapsedMs)}</dd></div>
     </dl>
-    {[...new Set(workout.sets.map(set => set.exerciseId))].map(id => {
-      const sets = workout.sets.filter(set => set.exerciseId === id)
-      return <section className="card" key={id}><h3>{sets[0].name}</h3>{sets.map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}<TimedTotal sets={sets} /></section>
+    {recordedExercises(workout).map(exercise => {
+      const sets = workout.sets.filter(set => set.exerciseId === exercise.id)
+      return <section className="card" key={exercise.id}><h3>{exercise.name}</h3>{sets.map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}<TimedTotal sets={sets} /></section>
     })}
   </div>
 }
@@ -59,8 +63,14 @@ function WorkoutDetails({ workout }: { workout: Workout }) {
 const calendarBlocks: Block[] = ['PUSH', 'PULL', 'LEGS', 'CORE', 'OTHER']
 const weekdays = ['一', '二', '三', '四', '五', '六', '日']
 
-function Calendar({ history, training, reopen }: { history: Workout[]; training: boolean; reopen: (item: Workout) => void }) {
-  const [selected, setSelected] = useState(() => new Date())
+function Calendar({ history, active, selected, setSelected, reopen, edit }: {
+  history: Workout[]
+  active: Workout | null
+  selected: Date
+  setSelected: (date: Date) => void
+  reopen: (item: Workout) => void
+  edit: (item: Workout) => void
+}) {
   const year = selected.getFullYear()
   const month = selected.getMonth()
   const firstDay = new Date(year, month, 1)
@@ -95,9 +105,14 @@ function Calendar({ history, training, reopen }: { history: Workout[]; training:
           const day = index + 1
           const dayDate = new Date(year, month, day)
           const workouts = byDay.get(day) ?? []
-          return <button className="calendar-day" aria-label={fullDate.format(dayDate) + (workouts.length ? '，' + workouts.map(item => item.block).join('、') : '')} aria-pressed={selected.getDate() === day} key={day} onClick={() => setSelected(dayDate)}>
+          const tags = new Map<Block, number>()
+          for (const { block } of workouts) {
+            if (block) tags.set(block, (tags.get(block) ?? 0) + 1)
+          }
+          const tagLabel = (block: Block, count: number) => block + (count > 1 ? ' × ' + count : '')
+          return <button className="calendar-day" aria-label={fullDate.format(dayDate) + (tags.size ? '，' + [...tags].map(([block, count]) => tagLabel(block, count)).join('、') : '')} aria-pressed={selected.getDate() === day} key={day} onClick={() => setSelected(dayDate)}>
             <span>{day}</span>
-            {workouts.map(item => <span className={'block-tag ' + item.block} key={workoutKey(item)}>{item.block}</span>)}
+            {[...tags].map(([block, count]) => <span className={'block-tag ' + block} key={block}>{tagLabel(block, count)}</span>)}
           </button>
         })}
       </div>
@@ -108,15 +123,19 @@ function Calendar({ history, training, reopen }: { history: Workout[]; training:
     </section>
     <section className="stack" aria-labelledby="selected-date">
       <h2 id="selected-date" aria-live="polite">{fullDate.format(selected)}</h2>
+      <p className="muted day-totals">当天训练 <strong>{selectedWorkouts.length} 场</strong> · 累计时长 <strong>{duration(selectedWorkouts.reduce((total, item) => total + workoutSummary(item).elapsedMs, 0))}</strong></p>
       {selectedWorkouts.length === 0 && <p className="empty">当天没有训练记录。</p>}
       {selectedWorkouts.map(item => <article className="stack" key={workoutKey(item)}>
         <div className="heading-row">
           <h3><span className={'block-tag ' + item.block}>{item.block}</span></h3>
-          <button className="quiet" disabled={training} onClick={() => reopen(item)}>重新开启训练</button>
+          <div className="history-actions">
+            {isToday(item.start) && <button className="quiet" disabled={Boolean(active)} onClick={() => reopen(item)}>重新开启训练</button>}
+            <button className="quiet" disabled={active?.id === workoutKey(item)} onClick={() => edit(item)}>编辑记录</button>
+          </div>
         </div>
         <WorkoutDetails workout={item} />
       </article>)}
-      {training && selectedWorkouts.length > 0 && <p className="muted">请先结束当前训练，再重新开启。</p>}
+      {active && selectedWorkouts.some(item => isToday(item.start) || active.id === workoutKey(item)) && <p className="muted">请先结束当前训练，再重新开启或编辑该场训练。</p>}
     </section>
   </>
 }
@@ -124,7 +143,11 @@ function Calendar({ history, training, reopen }: { history: Workout[]; training:
 function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   const [screen, setScreen] = useState<Screen>('home')
   const [data, setData] = useState(initial)
-  const { library, workout, history, timer } = data
+  const { library, workout: active, history, timer } = data
+  const [calendarDate, setCalendarDate] = useState(() => new Date())
+  const [historyKey, setHistoryKey] = useState<string | null>(null)
+  const historical = historyKey ? history.find(item => workoutKey(item) === historyKey) : undefined
+  const workout = historical ?? active
   const saving = useRef(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -142,7 +165,8 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   const [confirm, setConfirm] = useState<{ label: string; action: () => void } | null>(null)
 
   const block = workout?.block
-  const exercises = block ? library[block] : []
+  const workoutItems = workout ? recordedExercises(workout) : []
+  const exercises = historical ? workoutItems : block ? library[block] : []
   const previous = exercise && history.find(item => workout?.id !== workoutKey(item) && item.sets.some(set => set.exerciseId === exercise.id))
   const existingSet = editingSet ? workout?.sets.find(set => set.id === editingSet) : undefined
   const mode = (existingSet ? existingSet.mode : exercise?.mode) ?? 'weighted'
@@ -164,7 +188,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   }
 
   useEffect(() => {
-    if (!workout) return
+    if (!active) return
     const refresh = () => setNow(Date.now())
     const timer = window.setInterval(refresh, 1000)
     document.addEventListener('visibilitychange', refresh)
@@ -172,7 +196,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [workout?.start])
+  }, [active?.start])
 
   function go(next: Screen) {
     setScreen(next)
@@ -189,11 +213,28 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   }
 
   function reopen(item: Workout) {
-    if (workout || !item.block) return
+    if (active || !item.block || !isToday(item.start)) return
     const start = Date.now()
     const resumed = { id: makeId(), start, previous: workoutSummary(item) }
     setNow(start)
     void commit({ workout: { ...item, id: workoutKey(item), resumed }, timer: null }, () => go('list'))
+  }
+
+  function editHistory(item: Workout) {
+    if (active?.id === workoutKey(item)) return
+    setHistoryKey(workoutKey(item))
+    setCalendarDate(new Date(item.start))
+    go('list')
+  }
+
+  function saveWorkout(next: Workout, after?: () => void) {
+    if (historical) {
+      const id = workoutKey(historical)
+      const edited = { ...next, id, exercises: next.exercises ?? exercises, summary: workoutSummary(historical) }
+      void commit({ history: history.map(item => workoutKey(item) === id ? edited : item) }, after)
+    } else {
+      void commit({ workout: next, timer: null }, after)
+    }
   }
 
   function finish() {
@@ -209,6 +250,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       : [finished, ...history]
     void commit({ history: nextHistory, workout: null, timer: null }, () => {
       setDetail(finished)
+      setCalendarDate(new Date(finished.start))
       go('detail')
     })
   }
@@ -224,10 +266,17 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     const name = nameEditor?.name.trim()
     if (!block || !name || !nameEditor) return
     const { id, mode } = nameEditor
+    if (historical) {
+      const item = { id: id ?? makeId(), name, mode }
+      const updated = id ? exercises.map(exercise => exercise.id === id ? item : exercise) : [...exercises, item]
+      const sets = historical.sets.map(set => set.exerciseId === id ? { ...set, name } : set)
+      saveWorkout({ ...historical, exercises: updated, sets }, () => setNameEditor(null))
+      return
+    }
     if (id) {
       void commit({
         library: { ...library, [block]: exercises.map(item => item.id === id ? { ...item, name, mode } : item) },
-        workout: workout && { ...workout, sets: workout.sets.map(set => set.exerciseId === id ? { ...set, name } : set) },
+        workout: workout && { ...workout, exercises: workout.exercises?.map(item => item.id === id ? { ...item, name, mode } : item), sets: workout.sets.map(set => set.exerciseId === id ? { ...set, name } : set) },
       }, () => setNameEditor(null))
     } else {
       void commit({ library: { ...library, [block]: [...exercises, { id: makeId(), name, mode }] } }, () => setNameEditor(null))
@@ -241,11 +290,24 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     if (target < 0 || target >= reordered.length) return
     const [item] = reordered.splice(index, 1)
     reordered.splice(target, 0, item)
-    void commit({ library: { ...library, [block]: reordered } })
+    if (historical) saveWorkout({ ...historical, exercises: reordered })
+    else void commit({ library: { ...library, [block]: reordered } })
+  }
+
+  function removeExercise(item: Exercise) {
+    if (!block) return
+    const remaining = exercises.filter(saved => saved.id !== item.id)
+    setConfirm({
+      label: historical ? '删除本次训练中的“' + item.name + '”及其训练组？' : '从动作库删除“' + item.name + '”？',
+      action: () => {
+        if (historical) saveWorkout({ ...historical, exercises: remaining, sets: historical.sets.filter(set => set.exerciseId !== item.id) })
+        else void commit({ library: { ...library, [block]: remaining } })
+      },
+    })
   }
 
   function record(item: Exercise, set?: SetRecord) {
-    if (!set && item.mode === 'timed') {
+    if (!historical && !set && item.mode === 'timed') {
       const startedAt = Date.now()
       void commit({ timer: { exercise: item, elapsedMs: 0, runningSince: startedAt } }, () => {
         setNow(startedAt)
@@ -270,11 +332,11 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     if (!exercise || !workout) return
     const set: SetRecord = {
       ...value, id: existingSet?.id ?? makeId(), exerciseId: exercise.id,
-      name: existingSet?.name ?? exercise.name, doneAt: existingSet?.doneAt ?? doneAt,
+      name: existingSet?.name ?? exercise.name, doneAt: existingSet?.doneAt ?? (historical ? workoutSummary(historical).end : doneAt),
       segmentId: existingSet ? existingSet.segmentId : workout.resumed?.id,
     }
     const sets = existingSet ? workout.sets.map(item => item.id === set.id ? set : item) : [...workout.sets, set]
-    void commit({ workout: { ...workout, sets }, timer: null }, () => go('list'))
+    saveWorkout({ ...workout, sets }, () => go('list'))
   }
 
   function submitSet(event: FormEvent<HTMLFormElement>) {
@@ -304,18 +366,20 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   function removeSet(id: string) {
     if (!workout) return
     setConfirm({ label: '删除这组记录？', action: () => {
-      void commit({ workout: { ...workout, sets: workout.sets.filter(set => set.id !== id) } })
+      saveWorkout({ ...workout, sets: workout.sets.filter(set => set.id !== id) })
     } })
   }
 
-  const workoutItems = [...new Map(workout?.sets.map(set => [set.exerciseId, { id: set.exerciseId, name: set.name, mode: set.mode }])).values()]
-  const listed = [...exercises, ...workoutItems.filter(item => !exercises.some(saved => saved.id === item.id))]
+  const listed = historical ? exercises : [
+    ...exercises.map(item => workout?.exercises?.find(saved => saved.id === item.id) ?? item),
+    ...workoutItems.filter(item => !exercises.some(saved => saved.id === item.id)),
+  ]
   const count = Number(reps)
   const load = Number(weight.replace(',', '.'))
   const positiveInteger = (value: string) => /^[0-9]+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0
   const canSaveSet = mode === 'timed' ? positiveInteger(secondsInput) : positiveInteger(reps) &&
     (mode !== 'weighted' || Boolean(weight.trim()) && Number.isFinite(load) && load >= 0)
-  const activeTimer = screen === 'record' && !editingSet ? timer : null
+  const activeTimer = screen === 'record' && !historical && !editingSet ? timer : null
 
   return <main className={screen === 'home' ? 'shell home' : 'shell'} aria-busy={pending || update.busy} inert={pending || update.busy}>
     {error && !nameEditor && <p className="storage-error" role="alert">{error}</p>}
@@ -338,7 +402,15 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       </footer>
     </>}
 
-    {(screen === 'blocks' || screen === 'list' || screen === 'record') && workout && <header className="training-bar">
+    {historical && (screen === 'list' || screen === 'record') && <header className="training-bar">
+      <button className="quiet back" onClick={() => {
+        if (screen === 'record') go('list')
+        else { setHistoryKey(null); go('calendar') }
+      }}>{screen === 'record' ? '动作列表' : '训练日历'}</button>
+      <strong>编辑记录</strong>
+      {screen === 'list' ? <button className="quiet" onClick={() => { setHistoryKey(null); go('calendar') }}>完成编辑</button> : <span />}
+    </header>}
+    {!historical && (screen === 'blocks' || screen === 'list' || screen === 'record') && workout && <header className="training-bar">
       {activeTimer ? <span /> : <button className="quiet back" onClick={() => go(screen === 'record' ? 'list' : 'home')}>{screen === 'record' ? '动作列表' : '首页'}</button>}
       <span className="timer" aria-label="训练计时">{duration(runningWorkoutTime(workout, now))}</span>
       {screen === 'list' ? <button className="quiet" onClick={finish}>结束训练</button> : <span />}
@@ -355,19 +427,18 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       <div className="heading-row"><h1>{block} <span className="muted">{labels[block]}</span></h1>
         {exercises.length > 0 && <button className="quiet" onClick={() => setManage(!manage)}>{manage ? '完成' : '管理动作'}</button>}
       </div>
+      {historical && <p className="muted">{fullDate.format(historical.start)} · {time.format(historical.start)}</p>}
       {listed.length === 0 && <p className="empty">还没有动作。添加一个动作开始记录。</p>}
       <div className="stack">{listed.map(item => {
         const index = exercises.findIndex(saved => saved.id === item.id)
         const sets = workout.sets.filter(set => set.exerciseId === item.id)
         return <section className="card" key={item.id}>
-          <button className="exercise" onClick={() => record(item)}><strong>{item.name}</strong><span>{item.mode === 'timed' ? '开始计时' : '记录一组'} <span aria-hidden="true">›</span></span></button>
+          <button className="exercise" onClick={() => record(item)}><strong>{item.name}</strong><span>{historical ? '补录一组' : item.mode === 'timed' ? '开始计时' : '记录一组'} <span aria-hidden="true">›</span></span></button>
           {manage && index >= 0 && <div className="controls">
             <button className="quiet" onClick={() => { setError(''); setNameEditor({ ...item, mode: item.mode ?? 'weighted' }) }}>编辑</button>
             <button className="quiet" disabled={index === 0} onClick={() => move(index, -1)}>上移</button>
             <button className="quiet" disabled={index === exercises.length - 1} onClick={() => move(index, 1)}>下移</button>
-            <button className="quiet danger" onClick={() => setConfirm({ label: '从动作库删除“' + item.name + '”？', action: () => {
-              void commit({ library: { ...library, [block]: exercises.filter(saved => saved.id !== item.id) } })
-            } })}>删除</button>
+            <button className="quiet danger" onClick={() => removeExercise(item)}>删除</button>
           </div>}
           {sets.map((set, setIndex) => <div className="set-row" key={set.id}>
             <SetLine set={set} index={setIndex} />
@@ -382,10 +453,10 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
 
     {screen === 'record' && exercise && <>
       <h1>{exercise.name}</h1>
-      <section className="card">
+      {!historical && <section className="card">
         <h2>{previous ? '上次训练 · ' + date.format(previous.start) : '暂无历史记录'}</h2>
         {previous && previous.sets.filter(set => set.exerciseId === exercise.id).map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}
-      </section>
+      </section>}
       {activeTimer ? <>
         <div className="card timer-panel">
           <p className="muted">动作计时</p>
@@ -410,11 +481,14 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     </>}
 
     {(screen === 'calendar' || screen === 'detail') && <header className="top"><button className="quiet back" onClick={() => go(screen === 'detail' ? 'calendar' : 'home')}>{screen === 'detail' ? '训练日历' : '首页'}</button></header>}
-    {screen === 'calendar' && <Calendar history={history} training={Boolean(workout)} reopen={reopen} />}
+    {screen === 'calendar' && <Calendar history={history} active={active} selected={calendarDate} setSelected={setCalendarDate} reopen={reopen} edit={editHistory} />}
     {screen === 'detail' && detail && <>
       <div className="heading-row">
         <h1>{detail.block}</h1>
-        <button className="quiet" onClick={() => reopen(detail)}>重新开启训练</button>
+        <div className="history-actions">
+          {isToday(detail.start) && <button className="quiet" onClick={() => reopen(detail)}>重新开启训练</button>}
+          <button className="quiet" onClick={() => editHistory(detail)}>编辑记录</button>
+        </div>
       </div>
       <p className="muted">{fullDate.format(detail.start)}</p>
       <WorkoutDetails workout={detail} />
