@@ -16,6 +16,7 @@ export type Workout = {
   start: number
   block?: Block
   sets: SetRecord[]
+  exerciseOrder?: string[]
   exercises?: Exercise[]
   summary?: WorkoutSummary
   resumed?: { id: string; start: number; previous: WorkoutSummary }
@@ -34,6 +35,11 @@ export function recordedExercises(workout: Workout) {
   const exercises = workout.exercises ?? []
   for (const exercise of exercises) fromSets.delete(exercise.id)
   return [...exercises, ...fromSets.values()]
+}
+
+export function trainingExerciseOrder(sets: SetRecord[], previous: string[] = []) {
+  const remaining = new Set(sets.map(set => set.exerciseId))
+  return [...previous.filter(id => remaining.delete(id)), ...remaining]
 }
 
 export function workoutSummary(workout: Workout): WorkoutSummary {

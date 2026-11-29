@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, recordedExercises, runningWorkoutTime, saveData, workoutKey, workoutSummary } from './data'
+import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, recordedExercises, runningWorkoutTime, saveData, trainingExerciseOrder, workoutKey, workoutSummary } from './data'
 import { appVersion, useAppUpdate } from './app-update'
 import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
@@ -168,6 +168,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
 
   const block = workout?.block
   const workoutItems = workout ? recordedExercises(workout) : []
+  const exerciseOrder = workout ? trainingExerciseOrder(workout.sets, workout.exerciseOrder) : []
   const exercises = historical ? workoutItems : block ? library[block] : []
   const previous = exercise && history.find(item => workout?.id !== workoutKey(item) && item.sets.some(set => set.exerciseId === exercise.id))
   const existingSet = editingSet ? workout?.sets.find(set => set.id === editingSet) : undefined
@@ -239,12 +240,13 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   }
 
   function saveWorkout(next: Workout, after?: () => void) {
+    const ordered = { ...next, exerciseOrder: trainingExerciseOrder(next.sets, exerciseOrder) }
     if (historical) {
       const id = workoutKey(historical)
-      const edited = { ...next, id, exercises: next.exercises ?? exercises, summary: workoutSummary(historical) }
+      const edited = { ...ordered, id, exercises: next.exercises ?? exercises, summary: workoutSummary(historical) }
       void commit({ history: history.map(item => workoutKey(item) === id ? edited : item) }, after)
     } else {
-      void commit({ workout: next, timer: null }, after)
+      void commit({ workout: ordered, timer: null }, after)
     }
   }
 
@@ -381,10 +383,17 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     } })
   }
 
-  const listed = historical ? exercises : [
+  const availableExercises = [
     ...exercises.map(item => workout?.exercises?.find(saved => saved.id === item.id) ?? item),
     ...workoutItems.filter(item => !exercises.some(saved => saved.id === item.id)),
   ]
+  const remainingExercises = new Map(availableExercises.map(item => [item.id, item]))
+  const trainedExercises = exerciseOrder.flatMap(id => {
+    const item = remainingExercises.get(id)
+    remainingExercises.delete(id)
+    return item ? [item] : []
+  })
+  const listed = historical ? exercises : [...trainedExercises, ...remainingExercises.values()]
   const count = Number(reps)
   const load = Number(weight.replace(',', '.'))
   const positiveInteger = (value: string) => /^[0-9]+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0
