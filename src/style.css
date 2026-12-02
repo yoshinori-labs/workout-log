@@ -125,6 +125,8 @@ legend { padding: 0; margin-bottom: 6px; }
 .block-tag.LEGS { color: #984500; background: #ffead5; }
 .block-tag.CORE { color: #6338a0; background: #eee4fa; }
 .block-tag.OTHER { color: #4b5563; background: #e5e7eb; }
+.calendar-day .block-tag.OTHER, .month-totals .block-tag.OTHER { max-width: 100%; overflow-wrap: anywhere; }
+.calendar-day .block-tag.OTHER { font-size: 9px; }
 .month-totals { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 0; padding-inline: 8px; text-align: center; }
 .month-totals dd { margin: 6px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sheet { position: fixed; inset: auto 0 0; width: min(100%, 480px); max-width: 100%; margin: 0 auto; border: 0; border-radius: 22px 22px 0 0; padding: 24px 20px max(16px, env(safe-area-inset-bottom)); background: #fff; color: inherit; }

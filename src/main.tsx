@@ -6,7 +6,11 @@ import { appVersion, useAppUpdate } from './app-update'
 import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
 
-const labels: Record<Block, string> = { LEGS: '腿', PUSH: '推', PULL: '拉', CORE: '核心', OTHER: '其他' }
+const labels: Record<Block, string> = { LEGS: '腿', PUSH: '推', PULL: '拉', CORE: '核心', OTHER: '功能性训练' }
+
+function blockName(block: Block | undefined) {
+  return block === 'OTHER' ? 'FUNCTIONAL' : block ?? ''
+}
 type Screen = 'home' | 'blocks' | 'list' | 'record' | 'calendar' | 'detail'
 
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
@@ -110,7 +114,7 @@ function Calendar({ history, active, selected, setSelected, reopen, edit, remove
           for (const { block } of workouts) {
             if (block) tags.set(block, (tags.get(block) ?? 0) + 1)
           }
-          const tagLabel = (block: Block, count: number) => block + (count > 1 ? ' × ' + count : '')
+          const tagLabel = (block: Block, count: number) => blockName(block) + (count > 1 ? ' × ' + count : '')
           return <button className="calendar-day" aria-label={fullDate.format(dayDate) + (tags.size ? '，' + [...tags].map(([block, count]) => tagLabel(block, count)).join('、') : '')} aria-pressed={selected.getDate() === day} key={day} onClick={() => setSelected(dayDate)}>
             <span>{day}</span>
             {[...tags].map(([block, count]) => <span className={'block-tag ' + block} key={block}>{tagLabel(block, count)}</span>)}
@@ -120,7 +124,7 @@ function Calendar({ history, active, selected, setSelected, reopen, edit, remove
     </section>
     <section className="stack" aria-label="月度统计">
       <h2>本月训练次数</h2>
-      <dl className="card month-totals">{calendarBlocks.map(block => <div key={block}><dt className={'block-tag ' + block}>{block}</dt><dd>{totals[block]} 次</dd></div>)}</dl>
+      <dl className="card month-totals">{calendarBlocks.map(block => <div key={block}><dt className={'block-tag ' + block}>{blockName(block)}</dt><dd>{totals[block]} 次</dd></div>)}</dl>
     </section>
     <section className="stack" aria-labelledby="selected-date">
       <h2 id="selected-date" aria-live="polite">{fullDate.format(selected)}</h2>
@@ -128,7 +132,7 @@ function Calendar({ history, active, selected, setSelected, reopen, edit, remove
       {selectedWorkouts.length === 0 && <p className="empty">当天没有训练记录。</p>}
       {selectedWorkouts.map(item => <article className="stack" key={workoutKey(item)}>
         <div className="heading-row">
-          <h3><span className={'block-tag ' + item.block}>{item.block}</span></h3>
+          <h3><span className={'block-tag ' + item.block}>{blockName(item.block)}</span></h3>
           <div className="history-actions">
             {isToday(item.start) && <button className="quiet" disabled={Boolean(active)} onClick={() => reopen(item)}>重新开启训练</button>}
             <button className="quiet" disabled={active?.id === workoutKey(item)} onClick={() => edit(item)}>编辑记录</button>
@@ -234,7 +238,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     const id = workoutKey(item)
     if (active?.id === id) return
     setConfirm({
-      label: '删除 ' + fullDate.format(item.start) + ' ' + time.format(item.start) + ' 的 ' + item.block + ' 训练及其全部训练组？此操作无法撤销。',
+      label: '删除 ' + fullDate.format(item.start) + ' ' + time.format(item.start) + ' 的 ' + blockName(item.block) + ' 训练及其全部训练组？此操作无法撤销。',
       action: () => void commit({ history: history.filter(saved => workoutKey(saved) !== id) }),
     })
   }
@@ -440,11 +444,11 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       <h1>选择训练板块</h1>
       <div className="stack">{blocks.map(item => <button className="card block" key={item} onClick={() => {
         void commit({ workout: { ...workout, block: item } }, () => go('list'))
-      }}><strong>{item}</strong><span>{labels[item]} <span aria-hidden="true">›</span></span></button>)}</div>
+      }}><strong>{blockName(item)}</strong><span>{labels[item]} <span aria-hidden="true">›</span></span></button>)}</div>
     </>}
 
     {screen === 'list' && workout && block && <>
-      <div className="heading-row"><h1>{block} <span className="muted">{labels[block]}</span></h1>
+      <div className="heading-row"><h1>{blockName(block)} <span className="muted">{labels[block]}</span></h1>
         {exercises.length > 0 && <button className="quiet" onClick={() => setManage(!manage)}>{manage ? '完成' : '管理动作'}</button>}
       </div>
       {historical && <p className="muted">{fullDate.format(historical.start)} · {time.format(historical.start)}</p>}
@@ -504,7 +508,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     {screen === 'calendar' && <Calendar history={history} active={active} selected={calendarDate} setSelected={setCalendarDate} reopen={reopen} edit={editHistory} remove={removeHistory} />}
     {screen === 'detail' && detail && <>
       <div className="heading-row">
-        <h1>{detail.block}</h1>
+        <h1>{blockName(detail.block)}</h1>
         <div className="history-actions">
           {isToday(detail.start) && <button className="quiet" onClick={() => reopen(detail)}>重新开启训练</button>}
           <button className="quiet" onClick={() => editHistory(detail)}>编辑记录</button>
