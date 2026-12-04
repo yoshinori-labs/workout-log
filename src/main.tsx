@@ -40,6 +40,26 @@ function SetLine({ set, index }: { set: SetRecord; index: number }) {
   return <><span className="muted">第{index + 1}组</span><strong>{value}</strong></>
 }
 
+function PreviousWorkout({ workout, exerciseId }: { workout: Workout | null | undefined; exerciseId: string }) {
+  const [expanded, setExpanded] = useState(false)
+  if (!workout) return <section className="card"><h2>暂无历史记录</h2></section>
+
+  const sets = workout.sets.filter(set => set.exerciseId === exerciseId)
+  const foldable = sets.length > 2
+  const rows = sets.map((set, index) => ({ set, index }))
+  const visible = foldable && !expanded ? [rows[0], rows[rows.length - 1]] : rows
+
+  return <section className="card">
+    <h2>上次训练 · {date.format(workout.start)} · 共 {sets.length} 组</h2>
+    <div id="previous-workout-sets">
+      {visible.map(({ set, index }) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}
+    </div>
+    {foldable && <button className="quiet" aria-expanded={expanded} aria-controls="previous-workout-sets" onClick={() => setExpanded(!expanded)}>
+      {expanded ? '收起记录' : '展开全部记录'}
+    </button>}
+  </section>
+}
+
 function formatSeconds(seconds: number) {
   return Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒'
 }
@@ -504,10 +524,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
 
     {screen === 'record' && exercise && <>
       <h1>{exercise.name}</h1>
-      {!historical && <section className="card">
-        <h2>{previous ? '上次训练 · ' + date.format(previous.start) : '暂无历史记录'}</h2>
-        {previous && previous.sets.filter(set => set.exerciseId === exercise.id).map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}
-      </section>}
+      {!historical && <PreviousWorkout key={exercise.id} workout={previous} exerciseId={exercise.id} />}
       {activeTimer ? <>
         <div className="card timer-panel">
           <p className="muted">动作计时</p>
