@@ -3,8 +3,8 @@ export type Block = typeof blocks[number]
 export const modes = { weighted: '次数 × 重量', reps: '仅次数', timed: '计时' } as const
 export type Mode = keyof typeof modes
 export type Unit = 'kg' | 'lb'
-export type Exercise = { id: string; name: string; mode?: Mode }
-type SetBase = { id: string; exerciseId: string; name: string; doneAt: number; segmentId?: string }
+export type Exercise = { id: string; name: string; mode?: Mode; block?: Block }
+type SetBase = { id: string; exerciseId: string; name: string; doneAt: number; segmentId?: string; block?: Block }
 export type SetValue =
   | { mode?: 'weighted'; reps: number; weight: number; unit: Unit }
   | { mode: 'reps'; reps: number }
@@ -15,11 +15,21 @@ export type Workout = {
   id?: string
   start: number
   block?: Block
+  blocks?: Block[]
   sets: SetRecord[]
   exerciseOrder?: string[]
   exercises?: Exercise[]
   summary?: WorkoutSummary
   resumed?: { id: string; start: number; previous: WorkoutSummary }
+}
+
+export function workoutBlocks(workout: Workout) {
+  return workout.blocks ?? (workout.block ? [workout.block] : [])
+}
+
+export function trainedBlocks(workout: Workout) {
+  const recorded = new Set(workout.sets.map(set => set.block ?? workout.block))
+  return workoutBlocks(workout).filter(block => recorded.has(block))
 }
 
 export function workoutKey(workout: Workout) {
@@ -30,7 +40,7 @@ export function workoutKey(workout: Workout) {
 export function recordedExercises(workout: Workout) {
   const fromSets = new Map<string, Exercise>()
   for (const set of workout.sets) {
-    fromSets.set(set.exerciseId, { id: set.exerciseId, name: set.name, mode: set.mode })
+    fromSets.set(set.exerciseId, { id: set.exerciseId, name: set.name, mode: set.mode, block: set.block })
   }
   const exercises = workout.exercises ?? []
   for (const exercise of exercises) fromSets.delete(exercise.id)

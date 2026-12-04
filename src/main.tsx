@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, recordedExercises, runningWorkoutTime, saveData, trainingExerciseOrder, workoutKey, workoutSummary } from './data'
+import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, recordedExercises, runningWorkoutTime, saveData, trainedBlocks, trainingExerciseOrder, workoutBlocks, workoutKey, workoutSummary } from './data'
 import { appVersion, useAppUpdate } from './app-update'
 import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
@@ -51,15 +51,23 @@ function TimedTotal({ sets }: { sets: SetRecord[] }) {
 
 function WorkoutDetails({ workout }: { workout: Workout }) {
   const { end, elapsedMs } = workoutSummary(workout)
+  const sections = workoutBlocks(workout)
+  const recorded = recordedExercises(workout)
   return <div className="stack">
     <dl className="card details">
       <div><dt>开始时间</dt><dd>{time.format(workout.start)}</dd></div>
       <div><dt>实际结束时间</dt><dd>{end >= new Date(workout.start).setHours(24, 0, 0, 0) ? fullDate.format(end) + ' ' : ''}{time.format(end)}</dd></div>
       <div><dt>训练时长</dt><dd>{duration(elapsedMs)}</dd></div>
     </dl>
-    {recordedExercises(workout).map(exercise => {
-      const sets = workout.sets.filter(set => set.exerciseId === exercise.id)
-      return <section className="card" key={exercise.id}><h3>{exercise.name}</h3>{sets.map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}<TimedTotal sets={sets} /></section>
+    {sections.map(block => {
+      const exercises = recorded.filter(item => (item.block ?? workout.block) === block)
+      return exercises.length > 0 && <div className="stack" key={block}>
+        {sections.length > 1 && <h3>{blockName(block)}</h3>}
+        {exercises.map(exercise => {
+          const sets = workout.sets.filter(set => set.exerciseId === exercise.id)
+          return <section className="card" key={exercise.id}><h3>{exercise.name}</h3>{sets.map((set, index) => <div className="set-row" key={set.id}><SetLine set={set} index={index} /></div>)}<TimedTotal sets={sets} /></section>
+        })}
+      </div>
     })}
   </div>
 }
@@ -91,7 +99,7 @@ function Calendar({ history, active, selected, setSelected, reopen, edit, remove
     const workouts = byDay.get(day) ?? []
     workouts.push(workout)
     byDay.set(day, workouts)
-    totals[workout.block]++
+    for (const block of trainedBlocks(workout)) totals[block]++
   }
 
   const selectedWorkouts = [...(byDay.get(selected.getDate()) ?? [])].sort((a, b) => b.start - a.start)
@@ -111,8 +119,8 @@ function Calendar({ history, active, selected, setSelected, reopen, edit, remove
           const dayDate = new Date(year, month, day)
           const workouts = byDay.get(day) ?? []
           const tags = new Map<Block, number>()
-          for (const { block } of workouts) {
-            if (block) tags.set(block, (tags.get(block) ?? 0) + 1)
+          for (const workout of workouts) {
+            for (const block of trainedBlocks(workout)) tags.set(block, (tags.get(block) ?? 0) + 1)
           }
           const tagLabel = (block: Block, count: number) => blockName(block) + (count > 1 ? ' × ' + count : '')
           return <button className="calendar-day" aria-label={fullDate.format(dayDate) + (tags.size ? '，' + [...tags].map(([block, count]) => tagLabel(block, count)).join('、') : '')} aria-pressed={selected.getDate() === day} key={day} onClick={() => setSelected(dayDate)}>
@@ -132,7 +140,7 @@ function Calendar({ history, active, selected, setSelected, reopen, edit, remove
       {selectedWorkouts.length === 0 && <p className="empty">当天没有训练记录。</p>}
       {selectedWorkouts.map(item => <article className="stack" key={workoutKey(item)}>
         <div className="heading-row">
-          <h3><span className={'block-tag ' + item.block}>{blockName(item.block)}</span></h3>
+          <h3>{trainedBlocks(item).map(block => <span className={'block-tag ' + block} key={block}>{blockName(block)}</span>)}</h3>
           <div className="history-actions">
             {isToday(item.start) && <button className="quiet" disabled={Boolean(active)} onClick={() => reopen(item)}>重新开启训练</button>}
             <button className="quiet" disabled={active?.id === workoutKey(item)} onClick={() => edit(item)}>编辑记录</button>
@@ -166,14 +174,18 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   const [weight, setWeight] = useState('')
   const [unit, setUnit] = useState<Unit>('kg')
   const [secondsInput, setSecondsInput] = useState('')
-  const [nameEditor, setNameEditor] = useState<{ id?: string; name: string; mode: Mode } | null>(null)
-  const [manage, setManage] = useState(false)
+  const [nameEditor, setNameEditor] = useState<{ id?: string; name: string; mode: Mode; block: Block } | null>(null)
+  const [manage, setManage] = useState<Block | null>(null)
+  const [addingBlock, setAddingBlock] = useState(false)
   const [confirm, setConfirm] = useState<{ label: string; action: () => void } | null>(null)
 
   const block = workout?.block
+  const selectedBlocks = workout ? workoutBlocks(workout) : []
+  const remainingBlocks = blocks.filter(item => !selectedBlocks.includes(item))
   const workoutItems = workout ? recordedExercises(workout) : []
   const exerciseOrder = workout ? trainingExerciseOrder(workout.sets, workout.exerciseOrder) : []
-  const exercises = historical ? workoutItems : block ? library[block] : []
+  const itemsInBlock = (section: Block) => workoutItems.filter(item => (item.block ?? block) === section)
+  const exercisesInBlock = (section: Block) => historical ? itemsInBlock(section) : library[section]
   const previous = exercise && history.find(item => workout?.id !== workoutKey(item) && item.sets.some(set => set.exerciseId === exercise.id))
   const existingSet = editingSet ? workout?.sets.find(set => set.id === editingSet) : undefined
   const mode = (existingSet ? existingSet.mode : exercise?.mode) ?? 'weighted'
@@ -208,7 +220,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   function go(next: Screen) {
     setScreen(next)
     setNameEditor(null)
-    setManage(false)
+    setManage(null)
     window.scrollTo(0, 0)
   }
 
@@ -247,11 +259,16 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     const ordered = { ...next, exerciseOrder: trainingExerciseOrder(next.sets, exerciseOrder) }
     if (historical) {
       const id = workoutKey(historical)
-      const edited = { ...ordered, id, exercises: next.exercises ?? exercises, summary: workoutSummary(historical) }
+      const edited = { ...ordered, id, exercises: next.exercises ?? workoutItems, summary: workoutSummary(historical) }
       void commit({ history: history.map(item => workoutKey(item) === id ? edited : item) }, after)
     } else {
       void commit({ workout: ordered, timer: null }, after)
     }
+  }
+
+  function addBlock(section: Block) {
+    if (!workout || !remainingBlocks.includes(section)) return
+    saveWorkout({ ...workout, blocks: [...selectedBlocks, section] }, () => setAddingBlock(false))
   }
 
   function finish() {
@@ -281,11 +298,12 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   function saveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = nameEditor?.name.trim()
-    if (!block || !name || !nameEditor) return
-    const { id, mode } = nameEditor
+    if (!name || !nameEditor) return
+    const { id, mode, block } = nameEditor
+    const exercises = exercisesInBlock(block)
     if (historical) {
-      const item = { id: id ?? makeId(), name, mode }
-      const updated = id ? exercises.map(exercise => exercise.id === id ? item : exercise) : [...exercises, item]
+      const item = { id: id ?? makeId(), name, mode, block }
+      const updated = id ? workoutItems.map(exercise => exercise.id === id ? item : exercise) : [...workoutItems, item]
       const sets = historical.sets.map(set => set.exerciseId === id ? { ...set, name } : set)
       saveWorkout({ ...historical, exercises: updated, sets }, () => setNameEditor(null))
       return
@@ -300,24 +318,22 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     }
   }
 
-  function move(index: number, offset: number) {
-    if (!block) return
-    const reordered = [...exercises]
+  function move(block: Block, index: number, offset: number) {
+    const reordered = [...exercisesInBlock(block)]
     const target = index + offset
     if (target < 0 || target >= reordered.length) return
     const [item] = reordered.splice(index, 1)
     reordered.splice(target, 0, item)
-    if (historical) saveWorkout({ ...historical, exercises: reordered })
+    if (historical) saveWorkout({ ...historical, exercises: [...workoutItems.filter(item => (item.block ?? workout?.block) !== block), ...reordered] })
     else void commit({ library: { ...library, [block]: reordered } })
   }
 
-  function removeExercise(item: Exercise) {
-    if (!block) return
-    const remaining = exercises.filter(saved => saved.id !== item.id)
+  function removeExercise(block: Block, item: Exercise) {
+    const remaining = exercisesInBlock(block).filter(saved => saved.id !== item.id)
     setConfirm({
       label: historical ? '删除本次训练中的“' + item.name + '”及其训练组？' : '从动作库删除“' + item.name + '”？',
       action: () => {
-        if (historical) saveWorkout({ ...historical, exercises: remaining, sets: historical.sets.filter(set => set.exerciseId !== item.id) })
+        if (historical) saveWorkout({ ...historical, exercises: workoutItems.filter(saved => saved.id !== item.id), sets: historical.sets.filter(set => set.exerciseId !== item.id) })
         else void commit({ library: { ...library, [block]: remaining } })
       },
     })
@@ -351,6 +367,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       ...value, id: existingSet?.id ?? makeId(), exerciseId: exercise.id,
       name: existingSet?.name ?? exercise.name, doneAt: existingSet?.doneAt ?? (historical ? workoutSummary(historical).end : doneAt),
       segmentId: existingSet ? existingSet.segmentId : workout.resumed?.id,
+      block: existingSet?.block ?? exercise.block ?? workout.block,
     }
     const sets = existingSet ? workout.sets.map(item => item.id === set.id ? set : item) : [...workout.sets, set]
     saveWorkout({ ...workout, sets }, () => go('list'))
@@ -387,17 +404,20 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     } })
   }
 
-  const availableExercises = [
-    ...exercises.map(item => workout?.exercises?.find(saved => saved.id === item.id) ?? item),
-    ...workoutItems.filter(item => !exercises.some(saved => saved.id === item.id)),
-  ]
-  const remainingExercises = new Map(availableExercises.map(item => [item.id, item]))
-  const trainedExercises = exerciseOrder.flatMap(id => {
-    const item = remainingExercises.get(id)
-    remainingExercises.delete(id)
-    return item ? [item] : []
-  })
-  const listed = historical ? exercises : [...trainedExercises, ...remainingExercises.values()]
+  function listedInBlock(block: Block, exercises: Exercise[]) {
+    if (historical) return exercises
+    const availableExercises = [
+      ...exercises.map(item => workout?.exercises?.find(saved => saved.id === item.id) ?? item),
+      ...itemsInBlock(block).filter(item => !exercises.some(saved => saved.id === item.id)),
+    ]
+    const remainingExercises = new Map(availableExercises.map(item => [item.id, item]))
+    const trainedExercises = exerciseOrder.flatMap(id => {
+      const item = remainingExercises.get(id)
+      remainingExercises.delete(id)
+      return item ? [item] : []
+    })
+    return [...trainedExercises, ...remainingExercises.values()]
+  }
   const count = Number(reps)
   const load = Number(weight.replace(',', '.'))
   const positiveInteger = (value: string) => /^[0-9]+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0
@@ -448,31 +468,38 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     </>}
 
     {screen === 'list' && workout && block && <>
-      <div className="heading-row"><h1>{blockName(block)} <span className="muted">{labels[block]}</span></h1>
-        {exercises.length > 0 && <button className="quiet" onClick={() => setManage(!manage)}>{manage ? '完成' : '管理动作'}</button>}
-      </div>
       {historical && <p className="muted">{fullDate.format(historical.start)} · {time.format(historical.start)}</p>}
-      {listed.length === 0 && <p className="empty">还没有动作。添加一个动作开始记录。</p>}
-      <div className="stack">{listed.map(item => {
-        const index = exercises.findIndex(saved => saved.id === item.id)
-        const sets = workout.sets.filter(set => set.exerciseId === item.id)
-        return <section className="card" key={item.id}>
-          <button className="exercise" onClick={() => record(item)}><strong>{item.name}</strong><span>{historical ? '补录一组' : item.mode === 'timed' ? '开始计时' : '记录一组'} <span aria-hidden="true">›</span></span></button>
-          {manage && index >= 0 && <div className="controls">
-            <button className="quiet" onClick={() => { setError(''); setNameEditor({ ...item, mode: item.mode ?? 'weighted' }) }}>编辑</button>
-            <button className="quiet" disabled={index === 0} onClick={() => move(index, -1)}>上移</button>
-            <button className="quiet" disabled={index === exercises.length - 1} onClick={() => move(index, 1)}>下移</button>
-            <button className="quiet danger" onClick={() => removeExercise(item)}>删除</button>
-          </div>}
-          {sets.map((set, setIndex) => <div className="set-row" key={set.id}>
-            <SetLine set={set} index={setIndex} />
-            <button className="quiet" aria-label={item.name + ' 第' + (setIndex + 1) + '组 编辑'} onClick={() => record(item, set)}>编辑</button>
-            <button className="quiet danger" aria-label={item.name + ' 第' + (setIndex + 1) + '组 删除'} onClick={() => removeSet(set.id)}>删除</button>
-          </div>)}
-          <TimedTotal sets={sets} />
-        </section>
+      {selectedBlocks.map(block => {
+        const exercises = exercisesInBlock(block)
+        const listed = listedInBlock(block, exercises)
+        return <section className="stack" aria-label={blockName(block)} key={block}>
+          <div className="heading-row"><h1>{blockName(block)} <span className="muted">{labels[block]}</span></h1>
+            {exercises.length > 0 && <button className="quiet" onClick={() => setManage(manage === block ? null : block)}>{manage === block ? '完成' : '管理动作'}</button>}
+          </div>
+          {listed.length === 0 && <p className="empty">还没有动作。添加一个动作开始记录。</p>}
+          <div className="stack">{listed.map(item => {
+            const index = exercises.findIndex(saved => saved.id === item.id)
+            const sets = workout.sets.filter(set => set.exerciseId === item.id)
+            return <section className="card" key={item.id}>
+              <button className="exercise" onClick={() => record({ ...item, block })}><strong>{item.name}</strong><span>{historical ? '补录一组' : item.mode === 'timed' ? '开始计时' : '记录一组'} <span aria-hidden="true">›</span></span></button>
+              {manage === block && index >= 0 && <div className="controls">
+                <button className="quiet" onClick={() => { setError(''); setNameEditor({ ...item, block, mode: item.mode ?? 'weighted' }) }}>编辑</button>
+                <button className="quiet" disabled={index === 0} onClick={() => move(block, index, -1)}>上移</button>
+                <button className="quiet" disabled={index === exercises.length - 1} onClick={() => move(block, index, 1)}>下移</button>
+                <button className="quiet danger" onClick={() => removeExercise(block, item)}>删除</button>
+              </div>}
+              {sets.map((set, setIndex) => <div className="set-row" key={set.id}>
+                <SetLine set={set} index={setIndex} />
+                <button className="quiet" aria-label={item.name + ' 第' + (setIndex + 1) + '组 编辑'} onClick={() => record({ ...item, block }, set)}>编辑</button>
+                <button className="quiet danger" aria-label={item.name + ' 第' + (setIndex + 1) + '组 删除'} onClick={() => removeSet(set.id)}>删除</button>
+              </div>)}
+              <TimedTotal sets={sets} />
+            </section>
       })}</div>
-      <footer className="dock"><button className="primary" onClick={() => { setError(''); setNameEditor({ name: '', mode: 'weighted' }) }}>＋ 添加动作</button></footer>
+      <button className="primary" onClick={() => { setError(''); setNameEditor({ name: '', mode: 'weighted', block }) }}>＋ 添加动作</button>
+      </section>
+      })}
+      {remainingBlocks.length > 0 && <footer className="dock"><button className="quiet" onClick={() => { setError(''); setAddingBlock(true) }}>＋ 添加训练板块</button></footer>}
     </>}
 
     {screen === 'record' && exercise && <>
@@ -508,7 +535,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     {screen === 'calendar' && <Calendar history={history} active={active} selected={calendarDate} setSelected={setCalendarDate} reopen={reopen} edit={editHistory} remove={removeHistory} />}
     {screen === 'detail' && detail && <>
       <div className="heading-row">
-        <h1>{blockName(detail.block)}</h1>
+        <h1>{trainedBlocks(detail).map(blockName).join(' / ') || blockName(detail.block)}</h1>
         <div className="history-actions">
           {isToday(detail.start) && <button className="quiet" onClick={() => reopen(detail)}>重新开启训练</button>}
           <button className="quiet" onClick={() => editHistory(detail)}>编辑记录</button>
@@ -518,6 +545,12 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       <WorkoutDetails workout={detail} />
     </>}
 
+    {addingBlock && <Dialog title="添加训练板块" close={() => setAddingBlock(false)}>
+      {remainingBlocks.map(block => <button className="card block" key={block} onClick={() => addBlock(block)}>
+        <strong>{blockName(block)}</strong><span>{labels[block]}</span>
+      </button>)}
+      {error && <p className="storage-error" role="alert">{error}</p>}
+    </Dialog>}
     {(nameEditor || confirm) && <Dialog title={confirm?.label ?? (nameEditor?.id ? '编辑动作' : '添加动作')} close={() => { setConfirm(null); setNameEditor(null) }}>
       {confirm ? <button className="primary destructive" onClick={() => { confirm.action(); setConfirm(null) }}>确认</button> :
         nameEditor && <form className="stack" onSubmit={saveName}>
