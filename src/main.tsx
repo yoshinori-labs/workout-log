@@ -71,7 +71,7 @@ function TimedTotal({ sets }: { sets: SetRecord[] }) {
 
 function WorkoutDetails({ workout }: { workout: Workout }) {
   const { end, elapsedMs } = workoutSummary(workout)
-  const sections = workoutBlocks(workout)
+  const sections = trainedBlocks(workout)
   const recorded = recordedExercises(workout)
   return <div className="stack">
     <dl className="card details">
@@ -197,11 +197,14 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   const [nameEditor, setNameEditor] = useState<{ id?: string; name: string; mode: Mode; block: Block } | null>(null)
   const [manage, setManage] = useState<Block | null>(null)
   const [addingBlock, setAddingBlock] = useState(false)
+  const [previewBlock, setPreviewBlock] = useState<Block | null>(null)
   const [confirm, setConfirm] = useState<{ label: string; action: () => void } | null>(null)
 
   const block = workout?.block
-  const selectedBlocks = workout ? workoutBlocks(workout) : []
-  const remainingBlocks = blocks.filter(item => !selectedBlocks.includes(item))
+  const trained = workout ? trainedBlocks(workout) : []
+  const selectedBlocks = workout ? workoutBlocks(workout).filter(item => item === block || trained.includes(item)) : []
+  const visibleBlocks = previewBlock && !selectedBlocks.includes(previewBlock) ? [...selectedBlocks, previewBlock] : selectedBlocks
+  const remainingBlocks = blocks.filter(item => !visibleBlocks.includes(item))
   const workoutItems = workout ? recordedExercises(workout) : []
   const exerciseOrder = workout ? trainingExerciseOrder(workout.sets, workout.exerciseOrder) : []
   const itemsInBlock = (section: Block) => workoutItems.filter(item => (item.block ?? block) === section)
@@ -238,6 +241,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
   }, [active?.start])
 
   function go(next: Screen) {
+    if (next !== 'record') setPreviewBlock(null)
     setScreen(next)
     setNameEditor(null)
     setManage(null)
@@ -288,7 +292,30 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
 
   function addBlock(section: Block) {
     if (!workout || !remainingBlocks.includes(section)) return
-    saveWorkout({ ...workout, blocks: [...selectedBlocks, section] }, () => setAddingBlock(false))
+    setPreviewBlock(section)
+    setAddingBlock(false)
+  }
+
+  function removeBlock(section: Block) {
+    if (!workout) return
+    const sets = workout.sets.filter(set => (set.block ?? workout.block) !== section)
+    const remove = () => {
+      if (!selectedBlocks.includes(section)) {
+        setPreviewBlock(null)
+        return
+      }
+      saveWorkout({
+        ...workout,
+        blocks: selectedBlocks.filter(block => block !== section),
+        sets,
+        exercises: (historical ? workoutItems : workout.exercises)?.filter(item => (item.block ?? workout.block) !== section),
+      }, () => {
+        if (previewBlock === section) setPreviewBlock(null)
+        if (manage === section) setManage(null)
+      })
+    }
+    if (sets.length === workout.sets.length) remove()
+    else setConfirm({ label: '移除“' + blockName(section) + '”及本次训练中该板块的全部训练组？', action: remove })
   }
 
   function finish() {
@@ -390,7 +417,9 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       block: existingSet?.block ?? exercise.block ?? workout.block,
     }
     const sets = existingSet ? workout.sets.map(item => item.id === set.id ? set : item) : [...workout.sets, set]
-    saveWorkout({ ...workout, sets }, () => go('list'))
+    const sections = workoutBlocks(workout)
+    const nextBlocks = set.block && !sections.includes(set.block) ? [...sections, set.block] : workout.blocks
+    saveWorkout({ ...workout, sets, blocks: nextBlocks }, () => go('list'))
   }
 
   function submitSet(event: FormEvent<HTMLFormElement>) {
@@ -489,13 +518,17 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
 
     {screen === 'list' && workout && block && <>
       {historical && <p className="muted">{fullDate.format(historical.start)} · {time.format(historical.start)}</p>}
-      {selectedBlocks.map(block => {
+      {visibleBlocks.map(block => {
         const exercises = exercisesInBlock(block)
         const listed = listedInBlock(block, exercises)
         return <section className="stack" aria-label={blockName(block)} key={block}>
           <div className="heading-row"><h1>{blockName(block)} <span className="muted">{labels[block]}</span></h1>
-            {exercises.length > 0 && <button className="quiet" onClick={() => setManage(manage === block ? null : block)}>{manage === block ? '完成' : '管理动作'}</button>}
+            <div className="history-actions">
+              {exercises.length > 0 && <button className="quiet" onClick={() => setManage(manage === block ? null : block)}>{manage === block ? '完成' : '管理动作'}</button>}
+              <button className="quiet danger" onClick={() => removeBlock(block)}>移除板块</button>
+            </div>
           </div>
+          {previewBlock === block && <button className="quiet" onClick={() => { setPreviewBlock(null); setManage(null) }}>退出此板块</button>}
           {listed.length === 0 && <p className="empty">还没有动作。添加一个动作开始记录。</p>}
           <div className="stack">{listed.map(item => {
             const index = exercises.findIndex(saved => saved.id === item.id)
@@ -552,7 +585,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
     {screen === 'calendar' && <Calendar history={history} active={active} selected={calendarDate} setSelected={setCalendarDate} reopen={reopen} edit={editHistory} remove={removeHistory} />}
     {screen === 'detail' && detail && <>
       <div className="heading-row">
-        <h1>{trainedBlocks(detail).map(blockName).join(' / ') || blockName(detail.block)}</h1>
+        <h1>{trainedBlocks(detail).map(blockName).join(' / ') || '训练记录'}</h1>
         <div className="history-actions">
           {isToday(detail.start) && <button className="quiet" onClick={() => reopen(detail)}>重新开启训练</button>}
           <button className="quiet" onClick={() => editHistory(detail)}>编辑记录</button>
