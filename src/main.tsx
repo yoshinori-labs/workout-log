@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { blocks, DataConflict, elapsedTimer, hasSavedWorkout, loadData, modes, openDatabase, recordedExercises, runningWorkoutTime, saveData, trainedBlocks, trainingExerciseOrder, workoutBlocks, workoutKey, workoutSummary } from './data'
 import { appVersion, useAppUpdate } from './app-update'
+import { BackupSettings } from './backup-settings'
 import type { Block, Data, Exercise, Mode, SetRecord, SetValue, Unit, Workout } from './data'
 import './style.css'
 
@@ -11,7 +12,7 @@ const labels: Record<Block, string> = { LEGS: '腿', PUSH: '推', PULL: '拉', C
 function blockName(block: Block | undefined) {
   return block === 'OTHER' ? 'FUNCTIONAL' : block ?? ''
 }
-type Screen = 'home' | 'blocks' | 'list' | 'record' | 'calendar' | 'detail'
+type Screen = 'home' | 'blocks' | 'list' | 'record' | 'calendar' | 'detail' | 'settings'
 
 const date = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
 const fullDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -485,6 +486,7 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
       </div>
       <footer className="dock">
         <button className="quiet" onClick={() => go('calendar')}>训练日历</button>
+        <button className="quiet" onClick={() => go('settings')}>设置与备份</button>
         <div className="update-controls">
           <span className="muted">版本 {appVersion}</span>
           {update.supported && <button className="quiet" onClick={() => void update.check(true)}>检查更新</button>}
@@ -493,6 +495,18 @@ function App({ database, initial }: { database: IDBDatabase; initial: Data }) {
         {update.available && <button className="quiet" disabled={Boolean(workout)} onClick={() => void update.apply()}>立即更新</button>}
         {update.message && <p role="status">{update.message}</p>}
       </footer>
+    </>}
+
+    {screen === 'settings' && <>
+      <header className="top"><button className="quiet back" onClick={() => go('home')}>首页</button></header>
+      <h1>设置与备份</h1>
+      <div className="update-controls">
+        <span className="muted">版本 {appVersion}</span>
+        {update.supported && <button className="quiet" onClick={() => void update.check(true)}>检查更新</button>}
+        {update.available && <button className="quiet" disabled={Boolean(active)} onClick={() => void update.apply()}>立即更新</button>}
+      </div>
+      {update.message && <p role="status">{update.message}</p>}
+      <BackupSettings data={data} save={commit} />
     </>}
 
     {historical && (screen === 'list' || screen === 'record') && <header className="training-bar">

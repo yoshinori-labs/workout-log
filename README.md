@@ -13,7 +13,7 @@ pnpm dev
 
 打开终端显示的本地地址。用浏览器开发者工具切换到 iPhone 尺寸即可体验手机布局。运行 `pnpm build` 检查 TypeScript 并生成静态文件，运行 `pnpm preview` 预览构建产物。
 
-首次初始化会添加默认动作，OTHER 与训练历史初始为空。动作、训练记录和计时进度保存于当前站点的 IndexedDB。备份恢复和离线验收仍按发布要求推进。
+动作、训练记录和计时进度保存于当前站点的 IndexedDB。首页「设置与备份」可导出完整 JSON，或选择文件、预览并确认恢复。请在 iPhone 分享菜单选择「存储到文件」，并确认文件已出现在所选目录。
 
 ## 文档
 
@@ -21,3 +21,4 @@ pnpm dev
 - [页面操作流程](docs/flows.md)
 - [GitHub Pages 测试部署](docs/deployment.md)
 - [版本记录](docs/changelog.md)
+- [数据安全与云端架构](docs/data-safety.md)

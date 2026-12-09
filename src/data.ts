@@ -75,6 +75,8 @@ export type ActiveTimer = { exercise: Exercise; elapsedMs: number; runningSince:
 type Library = Record<Block, Exercise[]>
 export type Data = {
   revision: number
+  lastBackupAt?: number
+  settings?: Record<string, unknown>
   defaultsInitialized?: boolean
   library: Library
   history: Workout[]
@@ -92,6 +94,13 @@ const defaults: Record<Block, string[]> = {
 const empty: Data = {
   revision: 0, library: { LEGS: [], PUSH: [], PULL: [], CORE: [], OTHER: [] },
   history: [], workout: null, timer: null,
+}
+
+export function isFreshData(data: Data) {
+  return data.revision === 1 && !data.history.length && !data.workout && !data.settings && !data.lastBackupAt &&
+    blocks.every(block => data.library[block].length === defaults[block].length &&
+      data.library[block].every((item, index) => item.id === 'default-' + block + '-' + index &&
+        item.name === defaults[block][index] && item.mode === (item.name === '引体向上' ? 'reps' : 'weighted')))
 }
 const databaseName = 'workout-log'
 const databaseVersion = 1
